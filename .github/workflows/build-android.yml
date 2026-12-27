@@ -79,8 +79,8 @@ jobs:
           "$GODOT_BIN" --headless --import --quit 2>&1 | tee /tmp/godot-import.log
           "$GODOT_BIN" --headless --export-debug "Android" build/MobileGrassField.apk 2>&1 | tee /tmp/godot-export.log
 
-          if grep -qE "SCRIPT ERROR:|Parse Error:|Failed to load script" /tmp/godot-import.log /tmp/godot-export.log; then
-            echo "::error::Erros de compilação GDScript detectados nos logs do Godot."
+          if grep -qE "SCRIPT ERROR:|Parse Error:|Failed to load script|SHADER ERROR|Failed to load resource|ERROR:.*res://" /tmp/godot-import.log /tmp/godot-export.log; then
+            echo "::error::Erros de compilação GDScript, shader ou recurso detectados nos logs do Godot."
             exit 1
           fi
 

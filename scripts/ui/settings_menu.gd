@@ -3,11 +3,12 @@ extends Control
 
 ## Menu de configurações touch-friendly para mobile.
 ## Permite ajustar em tempo real:
-## 1) Renderização real do jogo (escala 3D, limite de FPS, MSAA, sombras, densidade/alcance da grama)
-## 2) Simulação de física de movimentação da grama (modo, taxa em Hz, vento, interação)
-## 3) Raios de sol interativos (ativar, intensidade, comprimento, abertura, densidade e tonalidade)
+## 1) Mundo & Seed (estilo Minecraft) e alcance infinito de chunks
+## 2) Renderização real do jogo (escala 3D, limite de FPS, MSAA, sombras, densidade/alcance da grama)
+## 3) Simulação de física de movimentação da grama e árvores
+## 4) Raios de sol interativos
 
-@export var grass_spawner: GrassFieldSpawner
+@export var world_manager: WorldManager
 @export var sun_rays: SunRaysController
 @export var sun_light: DirectionalLight3D
 @export var joystick: FloatingJoystick
@@ -27,13 +28,14 @@ var _panel: PanelContainer
 var _is_open: bool = false
 var _fps_timer: float = 0.0
 
-# Estado atual das configurações
+# Estado atual das configurações gráficas/física/raios
+var _chunk_radius: int = 3
 var _render_scale: float = 1.0
 var _max_fps_index: int = 1 # 0=30, 1=60, 2=Ilimitado
 var _msaa_index: int = 0    # 0=Off, 1=2x, 2=4x
 var _shadows_enabled: bool = true
 var _grass_density: float = 1.0
-var _grass_distance: float = 44.0
+var _grass_distance: float = 46.0
 
 var _grass_physics_mode: int = 2     # 0=Estática, 1=Leve, 2=Completa
 var _grass_physics_hz_index: int = 0 # 0=Fluida, 1=60Hz, 2=30Hz, 3=15Hz
@@ -48,7 +50,9 @@ var _rays_spread: float = 0.78
 var _rays_density: float = 1.0
 var _rays_color_index: int = 0
 
-# Controles para sincronizar ao restaurar padrão
+# Controles para sincronizar estado
+var _ctrl_seed_input: LineEdit
+var _ctrl_chunk_radius: HSlider
 var _ctrl_render_scale: HSlider
 var _ctrl_max_fps: OptionButton
 var _ctrl_msaa: OptionButton
@@ -74,43 +78,70 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
+	if world_manager != null:
+		_chunk_radius = world_manager.chunk_render_radius
+		_grass_distance = world_manager.max_grass_distance
+
 	_build_hud_overlay()
 	_build_settings_panel()
 	_apply_all_settings()
 
+	if world_manager != null:
+		world_manager.world_regenerated.connect(_on_world_regenerated)
+		if _ctrl_seed_input != null:
+			_ctrl_seed_input.text = world_manager.current_seed_text
+
 	if look_area != null:
 		look_area.add_blocked_control(_toggle_button)
+
+
+func _on_world_regenerated(seed_text: String, _seed_int: int, _spawn_pos: Vector3) -> void:
+	if _ctrl_seed_input != null:
+		_ctrl_seed_input.text = seed_text
+	_update_hud_badge()
 
 
 func _process(delta: float) -> void:
 	_fps_timer += delta
 	if _fps_timer >= 0.35:
 		_fps_timer = 0.0
-		var fps: int = Engine.get_frames_per_second()
-		var scale_pct: int = int(round(_render_scale * 100.0))
-		if grass_spawner != null and grass_spawner.total_chunk_count > 0:
-			_fps_badge.text = "%d FPS  •  3D %d%%  •  Vis %d/%d" % [
-				fps, scale_pct, grass_spawner.visible_chunk_count, grass_spawner.total_chunk_count
-			]
-		else:
-			_fps_badge.text = "%d FPS  •  3D %d%%" % [fps, scale_pct]
+		_update_hud_badge()
+
+
+func _update_hud_badge() -> void:
+	var fps: int = Engine.get_frames_per_second()
+	var scale_pct: int = int(round(_render_scale * 100.0))
+
+	if world_manager != null:
+		var focus_pos: Vector3 = world_manager.explorer_node.global_position if world_manager.explorer_node != null else Vector3.ZERO
+		var biome_name: String = world_manager.get_biome_name_at(focus_pos.x, focus_pos.z)
+		_fps_badge.text = "%d FPS  •  3D %d%%  •  Chunks %d/%d\n%s  •  X:%d Z:%d  •  Seed: %s" % [
+			fps,
+			scale_pct,
+			world_manager.visible_chunk_count,
+			world_manager.loaded_chunk_count,
+			biome_name,
+			int(round(focus_pos.x)),
+			int(round(focus_pos.z)),
+			world_manager.current_seed_text
+		]
+	else:
+		_fps_badge.text = "%d FPS  •  3D %d%%" % [fps, scale_pct]
 
 
 func _build_hud_overlay() -> void:
-	# Selo discreto de FPS e escala real no canto superior esquerdo.
 	var fps_box := PanelContainer.new()
 	fps_box.position = Vector2(18, 16)
 	fps_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	fps_box.add_theme_stylebox_override("panel", _make_box_style(Color(0.08, 0.11, 0.14, 0.52), 10, 10, 6))
+	fps_box.add_theme_stylebox_override("panel", _make_box_style(Color(0.08, 0.11, 0.14, 0.56), 10, 12, 7))
 	add_child(fps_box)
 
 	_fps_badge = Label.new()
-	_fps_badge.text = "60 FPS  •  3D 100%"
-	_fps_badge.add_theme_font_size_override("font_size", 15)
-	_fps_badge.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 0.92))
+	_fps_badge.text = "60 FPS  •  3D 100%  •  Chunks 0/0\nPlanície  •  X:0 Z:0  •  Seed: 2026"
+	_fps_badge.add_theme_font_size_override("font_size", 14)
+	_fps_badge.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 0.94))
 	fps_box.add_child(_fps_badge)
 
-	# Botão de Configurações no canto superior direito.
 	_toggle_button = Button.new()
 	_toggle_button.text = "⚙ Config"
 	_toggle_button.anchor_left = 1.0
@@ -140,20 +171,19 @@ func _build_settings_panel() -> void:
 	_panel = PanelContainer.new()
 	_panel.anchor_left = 0.5
 	_panel.anchor_right = 0.5
-	_panel.anchor_top = 0.06
-	_panel.anchor_bottom = 0.94
-	_panel.offset_left = -310
-	_panel.offset_right = 310
+	_panel.anchor_top = 0.05
+	_panel.anchor_bottom = 0.95
+	_panel.offset_left = -320
+	_panel.offset_right = 320
 	_panel.visible = false
 	_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	_panel.add_theme_stylebox_override("panel", _make_box_style(Color(0.09, 0.12, 0.15, 0.94), 16, 20, 16))
+	_panel.add_theme_stylebox_override("panel", _make_box_style(Color(0.09, 0.12, 0.15, 0.95), 16, 20, 16))
 	add_child(_panel)
 
 	var root_vbox := VBoxContainer.new()
 	root_vbox.add_theme_constant_override("separation", 10)
 	_panel.add_child(root_vbox)
 
-	# Cabeçalho do modal
 	var header := HBoxContainer.new()
 	root_vbox.add_child(header)
 
@@ -171,7 +201,6 @@ func _build_settings_panel() -> void:
 	close_btn.pressed.connect(func() -> void: _set_open(false))
 	header.add_child(close_btn)
 
-	# Área rolável com todas as opções
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -182,8 +211,46 @@ func _build_settings_panel() -> void:
 	content.add_theme_constant_override("separation", 12)
 	scroll.add_child(content)
 
-	# --- SEÇÃO 1: RENDERIZAÇÃO REAL DO JOGO ---
-	_add_section_header(content, "1. Renderização Real do Jogo")
+	# --- SEÇÃO 1: MUNDO & SEED (MINECRAFT) ---
+	_add_section_header(content, "1. Mundo & Seed (Estilo Minecraft)")
+
+	var seed_row := HBoxContainer.new()
+	seed_row.add_theme_constant_override("separation", 8)
+	content.add_child(seed_row)
+
+	_ctrl_seed_input = LineEdit.new()
+	_ctrl_seed_input.placeholder_text = "Digite número ou texto..."
+	_ctrl_seed_input.text = world_manager.current_seed_text if world_manager != null else "2026"
+	_ctrl_seed_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ctrl_seed_input.custom_minimum_size = Vector2(0, 42)
+	_ctrl_seed_input.add_theme_font_size_override("font_size", 16)
+	_ctrl_seed_input.text_submitted.connect(func(_new_text: String) -> void: _on_generate_seed_pressed())
+	seed_row.add_child(_ctrl_seed_input)
+
+	var gen_btn := Button.new()
+	gen_btn.text = "Gerar"
+	gen_btn.custom_minimum_size = Vector2(92, 42)
+	gen_btn.add_theme_font_size_override("font_size", 16)
+	gen_btn.pressed.connect(_on_generate_seed_pressed)
+	seed_row.add_child(gen_btn)
+
+	var rand_btn := Button.new()
+	rand_btn.text = "🎲 Aleatória"
+	rand_btn.custom_minimum_size = Vector2(126, 42)
+	rand_btn.add_theme_font_size_override("font_size", 16)
+	rand_btn.pressed.connect(_on_random_seed_pressed)
+	seed_row.add_child(rand_btn)
+
+	_ctrl_chunk_radius = _add_slider_row(
+		content, "Alcance de Chunks (Mundo)", 2.0, 5.0, 1.0, float(_chunk_radius),
+		func(v: float) -> String: return "%d chunks" % int(round(v)),
+		func(v: float) -> void:
+			_chunk_radius = int(round(v))
+			_apply_render_settings()
+	)
+
+	# --- SEÇÃO 2: RENDERIZAÇÃO REAL DO JOGO ---
+	_add_section_header(content, "2. Renderização Real do Jogo")
 
 	_ctrl_render_scale = _add_slider_row(
 		content, "Escala de Resolução 3D", 0.50, 1.25, 0.05, _render_scale,
@@ -230,8 +297,8 @@ func _build_settings_panel() -> void:
 			_apply_render_settings()
 	)
 
-	# --- SEÇÃO 2: FÍSICA DE MOVIMENTAÇÃO DA GRAMA ---
-	_add_section_header(content, "2. Simulação de Física da Grama")
+	# --- SEÇÃO 3: FÍSICA DE MOVIMENTAÇÃO DA GRAMA ---
+	_add_section_header(content, "3. Simulação de Física da Grama e Árvores")
 
 	_ctrl_phys_mode = _add_option_row(
 		content, "Modo da Física", ["Desligada (Estática)", "Leve (Apenas Vento)", "Completa (Vento + Interação)"], _grass_physics_mode,
@@ -271,8 +338,8 @@ func _build_settings_panel() -> void:
 			_apply_grass_physics()
 	)
 
-	# --- SEÇÃO 3: RAIOS DE SOL ---
-	_add_section_header(content, "3. Raios de Sol (Cenário)")
+	# --- SEÇÃO 4: RAIOS DE SOL ---
+	_add_section_header(content, "4. Raios de Sol (Cenário)")
 
 	_ctrl_rays_enabled = _add_toggle_row(
 		content, "Ativar Raios de Sol", _rays_enabled,
@@ -320,7 +387,6 @@ func _build_settings_panel() -> void:
 			_apply_sun_rays()
 	)
 
-	# Rodapé com botão Restaurar Padrão
 	var footer := HBoxContainer.new()
 	footer.alignment = BoxContainer.ALIGNMENT_END
 	root_vbox.add_child(footer)
@@ -333,6 +399,25 @@ func _build_settings_panel() -> void:
 	footer.add_child(reset_btn)
 
 
+func _on_generate_seed_pressed() -> void:
+	if world_manager == null:
+		return
+	var raw: String = _ctrl_seed_input.text.strip_edges()
+	world_manager.set_seed_and_rebuild(raw)
+	_set_open(false)
+
+
+func _on_random_seed_pressed() -> void:
+	if world_manager == null:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var rand_seed_str: String = str(rng.randi_range(100000, 999999999))
+	_ctrl_seed_input.text = rand_seed_str
+	world_manager.set_seed_and_rebuild(rand_seed_str)
+	_set_open(false)
+
+
 func _on_toggle_pressed() -> void:
 	_set_open(not _is_open)
 
@@ -342,6 +427,9 @@ func _set_open(open_state: bool) -> void:
 	_backdrop.visible = _is_open
 	_panel.visible = _is_open
 	_toggle_button.visible = not _is_open
+
+	if _is_open and _ctrl_seed_input != null and world_manager != null:
+		_ctrl_seed_input.text = world_manager.current_seed_text
 
 	if joystick != null:
 		joystick.set_input_enabled(not _is_open)
@@ -378,13 +466,14 @@ func _apply_render_settings() -> void:
 	if sun_light != null:
 		sun_light.shadow_enabled = _shadows_enabled
 
-	if grass_spawner != null:
-		grass_spawner.set_density_scale(_grass_density)
-		grass_spawner.set_render_distance(_grass_distance)
+	if world_manager != null:
+		world_manager.set_chunk_render_radius(_chunk_radius)
+		world_manager.set_grass_density_scale(_grass_density)
+		world_manager.set_grass_render_distance(_grass_distance)
 
 
 func _apply_grass_physics() -> void:
-	if grass_spawner == null:
+	if world_manager == null:
 		return
 
 	var hz: float = 0.0
@@ -398,7 +487,7 @@ func _apply_grass_physics() -> void:
 		_:
 			hz = 0.0
 
-	grass_spawner.apply_physics_settings(
+	world_manager.apply_physics_settings(
 		_grass_physics_mode,
 		hz,
 		_wind_strength,
@@ -423,12 +512,13 @@ func _apply_sun_rays() -> void:
 
 
 func _reset_defaults() -> void:
+	_chunk_radius = 3
 	_render_scale = 1.0
 	_max_fps_index = 1
 	_msaa_index = 0
 	_shadows_enabled = true
 	_grass_density = 1.0
-	_grass_distance = 44.0
+	_grass_distance = 46.0
 
 	_grass_physics_mode = 2
 	_grass_physics_hz_index = 0
@@ -443,6 +533,7 @@ func _reset_defaults() -> void:
 	_rays_density = 1.0
 	_rays_color_index = 0
 
+	_ctrl_chunk_radius.value = float(_chunk_radius)
 	_ctrl_render_scale.value = _render_scale
 	_ctrl_max_fps.selected = _max_fps_index
 	_ctrl_msaa.selected = _msaa_index

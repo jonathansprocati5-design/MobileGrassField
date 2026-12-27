@@ -1,16 +1,14 @@
 shader_type spatial;
 render_mode cull_disabled, unshaded, world_vertex_coords;
 
-// Shader de grama ultra-otimizado para GPU mobile:
-// iluminação solar, variação de cor e translucidez calculadas no vertex shader (fragmento mínimo).
+// Shader de grama ultra-otimizado para GPU mobile com suporte a cores por bioma via MultiMesh COLOR.
+// Iluminação solar, variação de cor e translucidez calculadas no vertex shader.
 
-uniform vec3 base_color : source_color = vec3(0.11, 0.30, 0.10);
-uniform vec3 tip_color : source_color = vec3(0.48, 0.78, 0.22);
 uniform vec3 sun_tint : source_color = vec3(1.0, 0.92, 0.74);
 uniform vec3 ambient_tint : source_color = vec3(0.42, 0.56, 0.62);
 uniform vec3 translucency_color : source_color = vec3(0.95, 0.86, 0.34);
-uniform vec3 sun_direction = vec3(0.24, 0.37, -0.90);
-uniform float color_variation : hint_range(0.0, 0.35) = 0.14;
+uniform vec3 sun_direction = vec3(0.256, 0.38, -0.889);
+uniform float color_variation : hint_range(0.0, 0.35) = 0.10;
 
 // Modo de física da grama: 0 = Estática, 1 = Vento Leve, 2 = Completa (Vento + Rajadas + Interação)
 uniform int physics_mode = 2;
@@ -63,9 +61,11 @@ void vertex() {
 		}
 	}
 
-	// Iluminação estilizada calculada por vértice (muito mais rápida em GPUs mobile).
+	// Cor da instância do bioma (já linearizada via MultiMesh.set_instance_color).
+	vec3 tip_col = COLOR.rgb;
+	vec3 root_col = tip_col * vec3(0.34, 0.42, 0.34);
 	float patch_n = sin(VERTEX.x * 0.15) * cos(VERTEX.z * 0.17) * 0.5 + 0.5;
-	vec3 albedo = mix(base_color, tip_color, height);
+	vec3 albedo = mix(root_col, tip_col, height);
 	float shift = (patch_n - 0.5) * color_variation;
 	albedo = clamp(albedo + vec3(shift * 0.7, shift, shift * 0.3), 0.0, 1.0);
 
@@ -76,7 +76,7 @@ void vertex() {
 	float ao = mix(0.58, 1.08, height);
 
 	vec3 light_col = sun_tint * (sun_wrap * ao * 0.92) + ambient_tint * 0.44;
-	vec3 translucency = translucency_color * (back_light * back_light * height * 0.36);
+	vec3 translucency = translucency_color * (back_light * back_light * height * 0.34);
 
 	v_lit_color = albedo * light_col + translucency;
 }

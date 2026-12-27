@@ -132,6 +132,9 @@ func _end_press() -> void:
 
 
 func get_move_vector() -> Vector2:
+	if not _input_enabled:
+		return Vector2.ZERO
+
 	# Converte Y da tela (positivo para baixo) para Y de movimento (positivo para frente).
 	if _touch_input.length_squared() > 0.0001:
 		return Vector2(_touch_input.x, -_touch_input.y)
