@@ -1,11 +1,13 @@
 class_name WorldGenerator
 extends RefCounted
 
-## Gerador procedural determinístico por seed (estilo Minecraft) usando Multi-Noise (FastNoiseLite).
-## Controla relevo infinito, rios/lagos, transição suave de 6 biomas, vegetação e árvores.
+## Gerador procedural determinístico por seed (estilo Minecraft) com Multi-Noise (FastNoiseLite).
+## Controla relevo infinito, 8 biomas, rios/lagos, pontes, POIs/estruturas niveladas, flora e árvores.
+## Todas as funções de consulta são puras/thread-safe para uso com WorkerThreadPool.
 
 const CHUNK_SIZE: float = 24.0
 const WATER_LEVEL: float = 0.0
+const POI_CELL_SIZE: float = 96.0 # 4x4 chunks por macro-região
 
 enum Biome {
 	PLAINS,
@@ -13,8 +15,12 @@ enum Biome {
 	SAVANNA,
 	DESERT,
 	TAIGA,
-	SNOWY
+	SNOWY,
+	CHERRY_GROVE,
+	SWAMP
 }
+
+const BIOME_COUNT: int = 8
 
 const BIOME_NAMES: Array[String] = [
 	"Planície",
@@ -22,17 +28,21 @@ const BIOME_NAMES: Array[String] = [
 	"Savana",
 	"Deserto",
 	"Taiga",
-	"Montanhas Nevadas"
+	"Montanhas Nevadas",
+	"Bosque de Cerejeiras",
+	"Pântano"
 ]
 
 # Centros climáticos (temperatura, umidade) no espaço [-1, 1] x [-1, 1].
 const BIOME_CLIMATE_CENTERS: Array[Vector2] = [
-	Vector2(0.05, 0.05),   # PLAINS
-	Vector2(-0.05, 0.58),  # FOREST
-	Vector2(0.55, -0.08),  # SAVANNA
-	Vector2(0.72, -0.62),  # DESERT
-	Vector2(-0.52, 0.35),  # TAIGA
-	Vector2(-0.78, -0.25), # SNOWY
+	Vector2(0.05, 0.02),   # PLAINS
+	Vector2(-0.04, 0.56),  # FOREST
+	Vector2(0.56, -0.06),  # SAVANNA
+	Vector2(0.76, -0.64),  # DESERT
+	Vector2(-0.52, 0.36),  # TAIGA
+	Vector2(-0.80, -0.26), # SNOWY
+	Vector2(0.18, 0.66),   # CHERRY_GROVE
+	Vector2(0.32, 0.78),   # SWAMP
 ]
 
 const BIOME_GROUND_COLORS: Array[Color] = [
@@ -42,6 +52,8 @@ const BIOME_GROUND_COLORS: Array[Color] = [
 	Color(0.78, 0.69, 0.44), # DESERT
 	Color(0.21, 0.35, 0.24), # TAIGA
 	Color(0.86, 0.90, 0.95), # SNOWY
+	Color(0.33, 0.54, 0.24), # CHERRY_GROVE
+	Color(0.20, 0.31, 0.18), # SWAMP
 ]
 
 const BIOME_GRASS_COLORS: Array[Color] = [
@@ -51,6 +63,8 @@ const BIOME_GRASS_COLORS: Array[Color] = [
 	Color(0.68, 0.64, 0.32), # DESERT
 	Color(0.32, 0.52, 0.34), # TAIGA
 	Color(0.70, 0.80, 0.82), # SNOWY
+	Color(0.42, 0.74, 0.30), # CHERRY_GROVE
+	Color(0.32, 0.44, 0.22), # SWAMP
 ]
 
 const BIOME_GRASS_DENSITY: Array[float] = [
@@ -60,6 +74,8 @@ const BIOME_GRASS_DENSITY: Array[float] = [
 	0.06, # DESERT
 	0.56, # TAIGA
 	0.16, # SNOWY
+	0.86, # CHERRY_GROVE
+	0.62, # SWAMP
 ]
 
 const SAND_COLOR := Color(0.76, 0.68, 0.46)
@@ -140,18 +156,18 @@ func get_chunk_rng(cx: int, cz: int, salt: int) -> RandomNumberGenerator:
 
 
 func sample_climate(x: float, z: float) -> Dictionary:
-	var temp: float = clampf(_temp_noise.get_noise_2d(x, z) * 1.45, -1.0, 1.0)
-	var humid: float = clampf(_humid_noise.get_noise_2d(x, z) * 1.45, -1.0, 1.0)
+	var temp: float = clampf(_temp_noise.get_noise_2d(x, z) * 1.48, -1.0, 1.0)
+	var humid: float = clampf(_humid_noise.get_noise_2d(x, z) * 1.48, -1.0, 1.0)
 	var climate_pt := Vector2(temp, humid)
 
 	var weights := PackedFloat32Array()
-	weights.resize(6)
+	weights.resize(BIOME_COUNT)
 	var total_w: float = 0.0
 	var dominant: int = Biome.PLAINS
 	var best_w: float = -1.0
-	const INV_TWO_SIGMA_SQ: float = 1.0 / (2.0 * 0.32 * 0.32)
+	const INV_TWO_SIGMA_SQ: float = 1.0 / (2.0 * 0.30 * 0.30)
 
-	for i in range(6):
+	for i in range(BIOME_COUNT):
 		var d_sq: float = climate_pt.distance_squared_to(BIOME_CLIMATE_CENTERS[i])
 		var w: float = exp(-d_sq * INV_TWO_SIGMA_SQ) + 0.0001
 		weights[i] = w
@@ -161,7 +177,7 @@ func sample_climate(x: float, z: float) -> Dictionary:
 			dominant = i
 
 	var inv_total: float = 1.0 / maxf(total_w, 0.0001)
-	for i in range(6):
+	for i in range(BIOME_COUNT):
 		weights[i] *= inv_total
 
 	return {
@@ -172,19 +188,24 @@ func sample_climate(x: float, z: float) -> Dictionary:
 	}
 
 
-func get_height(x: float, z: float) -> float:
+func get_river_value(x: float, z: float) -> float:
+	return _river_noise.get_noise_2d(x, z)
+
+
+func get_raw_height(x: float, z: float) -> float:
 	var cont: float = _continental_noise.get_noise_2d(x, z)
 	var detail: float = _detail_noise.get_noise_2d(x, z)
 	var climate: Dictionary = sample_climate(x, z)
 	var weights: PackedFloat32Array = climate["weights"]
 
-	# Relevo base amplificado por bioma (montanhas nevadas mais altas, planícies mais suaves).
 	var plains_h: float = 1.2 + cont * 2.2 + detail * 0.7
 	var forest_h: float = 1.8 + cont * 2.8 + detail * 1.1
 	var savanna_h: float = 1.4 + cont * 2.0 + detail * 0.65
 	var desert_h: float = 1.5 + cont * 1.8 + absf(detail) * 1.9
 	var taiga_h: float = 2.4 + cont * 3.8 + detail * 1.35
 	var snowy_h: float = 5.4 + maxf(cont + 0.35, 0.0) * 11.0 + absf(detail) * 2.8
+	var cherry_h: float = 1.9 + cont * 2.5 + detail * 0.95
+	var swamp_h: float = 0.25 + cont * 1.05 + detail * 0.42
 
 	var h: float = (
 		plains_h * weights[Biome.PLAINS]
@@ -193,16 +214,16 @@ func get_height(x: float, z: float) -> float:
 		+ desert_h * weights[Biome.DESERT]
 		+ taiga_h * weights[Biome.TAIGA]
 		+ snowy_h * weights[Biome.SNOWY]
+		+ cherry_h * weights[Biome.CHERRY_GROVE]
+		+ swamp_h * weights[Biome.SWAMP]
 	)
 
-	# Bacias de lagos infinitos quando o ruído continental cai abaixo de -0.22.
 	if cont < -0.22:
 		var lake_t: float = clampf((-0.22 - cont) / 0.28, 0.0, 1.0)
 		lake_t = lake_t * lake_t * (3.0 - 2.0 * lake_t)
 		var basin_y: float = lerpf(0.05, -2.15, lake_t)
 		h = lerpf(h, basin_y, lake_t)
 
-	# Rios sinuosos infinitos, protegendo montanhas muito altas (> 8.5m).
 	var r_abs: float = absf(_river_noise.get_noise_2d(x, z))
 	if r_abs < 0.075 and h < 8.5:
 		var rt: float = clampf((0.075 - r_abs) / 0.075, 0.0, 1.0)
@@ -214,42 +235,262 @@ func get_height(x: float, z: float) -> float:
 	return h
 
 
+func get_poi_in_macro_cell(rx: int, rz: int) -> Dictionary:
+	var rng: RandomNumberGenerator = get_chunk_rng(rx, rz, 777)
+	var is_guaranteed_near_origin: bool = (rx == 0 and rz == 0)
+
+	# 70% de chance de gerar POI em cada macro-região (96x96m), garantindo 1 perto da origem.
+	if not is_guaranteed_near_origin and rng.randf() > 0.70:
+		return {}
+
+	var px: float
+	var pz: float
+	if is_guaranteed_near_origin:
+		var ang: float = rng.randf_range(0.0, TAU)
+		var dist: float = rng.randf_range(44.0, 62.0)
+		px = cos(ang) * dist
+		pz = sin(ang) * dist
+		# Garante um ponto seco próximo ao spawn
+		var found: bool = false
+		for step_i in range(10):
+			var try_ang: float = ang + float(step_i) * (TAU / 10.0)
+			var tx: float = cos(try_ang) * dist
+			var tz: float = sin(try_ang) * dist
+			if get_raw_height(tx, tz) >= WATER_LEVEL + 0.55:
+				px = tx
+				pz = tz
+				found = true
+				break
+		if not found:
+			px = cos(ang) * 52.0
+			pz = sin(ang) * 52.0
+	else:
+		px = (float(rx) + rng.randf_range(0.22, 0.78)) * POI_CELL_SIZE
+		pz = (float(rz) + rng.randf_range(0.22, 0.78)) * POI_CELL_SIZE
+
+	var raw_h: float = get_raw_height(px, pz)
+	if not is_guaranteed_near_origin and raw_h < WATER_LEVEL + 0.55:
+		return {}
+
+	var base_y: float = maxf(raw_h, WATER_LEVEL + 0.85)
+	var biome: int = sample_climate(px, pz)["dominant"]
+	if base_y > 9.5:
+		biome = Biome.SNOWY
+
+	var kind: String = "village"
+	var title: String = "Vila da Planície"
+	var flat_radius: float = 14.5
+	var has_relic: bool = false
+
+	match biome:
+		Biome.PLAINS:
+			kind = "village"
+			title = "Vila da Planície"
+			flat_radius = 15.0
+			has_relic = rng.randf() < 0.35
+		Biome.FOREST:
+			kind = "forest_camp"
+			title = "Acampamento da Floresta"
+			flat_radius = 10.5
+			has_relic = rng.randf() < 0.45
+		Biome.CHERRY_GROVE:
+			kind = "forest_camp"
+			title = "Santuário das Cerejeiras"
+			flat_radius = 10.5
+			has_relic = true
+		Biome.SAVANNA:
+			kind = "savanna_camp"
+			title = "Posto da Savana"
+			flat_radius = 11.0
+			has_relic = rng.randf() < 0.50
+		Biome.DESERT:
+			kind = "desert_ruin"
+			title = "Ruínas do Deserto"
+			flat_radius = 12.0
+			has_relic = true
+		Biome.TAIGA:
+			kind = "taiga_lodge"
+			title = "Chalé da Taiga"
+			flat_radius = 10.5
+			has_relic = rng.randf() < 0.45
+		Biome.SNOWY:
+			kind = "snow_shrine"
+			title = "Santuário Nevado"
+			flat_radius = 10.0
+			has_relic = true
+		Biome.SWAMP:
+			kind = "swamp_dock"
+			title = "Cabana do Pântano"
+			flat_radius = 9.5
+			has_relic = rng.randf() < 0.55
+
+	return {
+		"id": "%d_%d" % [rx, rz],
+		"kind": kind,
+		"title": title,
+		"pos": Vector3(px, base_y, pz),
+		"flat_radius": flat_radius,
+		"rot_y": rng.randf_range(0.0, TAU),
+		"biome": biome,
+		"has_relic": has_relic,
+	}
+
+
+func get_pois_near_box(min_x: float, max_x: float, min_z: float, max_z: float) -> Array[Dictionary]:
+	var margin: float = 26.0
+	var rx0: int = int(floor((min_x - margin) / POI_CELL_SIZE))
+	var rx1: int = int(floor((max_x + margin) / POI_CELL_SIZE))
+	var rz0: int = int(floor((min_z - margin) / POI_CELL_SIZE))
+	var rz1: int = int(floor((max_z + margin) / POI_CELL_SIZE))
+
+	var out: Array[Dictionary] = []
+	for rz in range(rz0, rz1 + 1):
+		for rx in range(rx0, rx1 + 1):
+			var poi: Dictionary = get_poi_in_macro_cell(rx, rz)
+			if not poi.is_empty():
+				out.append(poi)
+	return out
+
+
+func find_nearest_poi(x: float, z: float, max_cells: int = 3, exclude_id: String = "") -> Dictionary:
+	var crx: int = int(floor(x / POI_CELL_SIZE))
+	var crz: int = int(floor(z / POI_CELL_SIZE))
+	var best: Dictionary = {}
+	var best_d_sq: float = 1e18
+
+	for rz in range(crz - max_cells, crz + max_cells + 1):
+		for rx in range(crx - max_cells, crx + max_cells + 1):
+			var poi: Dictionary = get_poi_in_macro_cell(rx, rz)
+			if poi.is_empty():
+				continue
+			if not exclude_id.is_empty() and str(poi["id"]) == exclude_id:
+				continue
+			var p: Vector3 = poi["pos"]
+			var d_sq: float = (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z)
+			if d_sq < best_d_sq:
+				best_d_sq = d_sq
+				best = poi
+	return best
+
+
+func get_height_with_pois(x: float, z: float, nearby_pois: Array[Dictionary]) -> float:
+	var h: float = get_raw_height(x, z)
+	for poi in nearby_pois:
+		var p: Vector3 = poi["pos"]
+		var dx: float = x - p.x
+		var dz: float = z - p.z
+		var flat_r: float = float(poi["flat_radius"])
+		var outer_r: float = flat_r + 7.5
+		var d_sq: float = dx * dx + dz * dz
+		if d_sq >= outer_r * outer_r:
+			continue
+		var d: float = sqrt(d_sq)
+		if d <= flat_r:
+			h = p.y
+		else:
+			var t: float = 1.0 - clampf((d - flat_r) / 7.5, 0.0, 1.0)
+			t = t * t * (3.0 - 2.0 * t)
+			h = lerpf(h, p.y, t)
+	return h
+
+
+func get_height(x: float, z: float) -> float:
+	var pois: Array[Dictionary] = get_pois_near_box(x, x, z, z)
+	return get_height_with_pois(x, z, pois)
+
+
 func get_normal(x: float, z: float) -> Vector3:
 	const EPS: float = 0.55
-	var h_l: float = get_height(x - EPS, z)
-	var h_r: float = get_height(x + EPS, z)
-	var h_d: float = get_height(x, z - EPS)
-	var h_u: float = get_height(x, z + EPS)
+	var pois: Array[Dictionary] = get_pois_near_box(x - EPS, x + EPS, z - EPS, z + EPS)
+	var h_l: float = get_height_with_pois(x - EPS, z, pois)
+	var h_r: float = get_height_with_pois(x + EPS, z, pois)
+	var h_d: float = get_height_with_pois(x, z - EPS, pois)
+	var h_u: float = get_height_with_pois(x, z + EPS, pois)
 	return Vector3(h_l - h_r, 2.0 * EPS, h_d - h_u).normalized()
+
+
+func get_river_bridge_spec(cx: int, cz: int, nearby_pois: Array[Dictionary]) -> Dictionary:
+	var rng: RandomNumberGenerator = get_chunk_rng(cx, cz, 505)
+	if rng.randf() > 0.42:
+		return {}
+
+	var wx: float = (float(cx) + 0.5) * CHUNK_SIZE
+	var wz: float = (float(cz) + 0.5) * CHUNK_SIZE
+	var r_val: float = _river_noise.get_noise_2d(wx, wz)
+	if absf(r_val) > 0.032:
+		return {}
+
+	for poi in nearby_pois:
+		var pp: Vector3 = poi["pos"]
+		if Vector2(wx, wz).distance_to(Vector2(pp.x, pp.z)) < float(poi["flat_radius"]) + 10.0:
+			return {}
+
+	var mid_h: float = get_height_with_pois(wx, wz, nearby_pois)
+	if mid_h >= WATER_LEVEL - 0.15:
+		return {}
+
+	# Gradiente do ruído do rio aponta perpendicularmente às margens.
+	var gx: float = _river_noise.get_noise_2d(wx + 2.0, wz) - _river_noise.get_noise_2d(wx - 2.0, wz)
+	var gz: float = _river_noise.get_noise_2d(wx, wz + 2.0) - _river_noise.get_noise_2d(wx, wz - 2.0)
+	var cross_dir := Vector2(gx, gz)
+	if cross_dir.length_squared() < 0.000001:
+		return {}
+	cross_dir = cross_dir.normalized()
+
+	var p_a: Vector2 = Vector2(wx, wz) + cross_dir * 8.5
+	var p_b: Vector2 = Vector2(wx, wz) - cross_dir * 8.5
+	var ha: float = get_height_with_pois(p_a.x, p_a.y, nearby_pois)
+	var hb: float = get_height_with_pois(p_b.x, p_b.y, nearby_pois)
+	if ha < WATER_LEVEL + 0.12 or hb < WATER_LEVEL + 0.12:
+		return {}
+
+	var deck_y: float = maxf(maxf(ha, hb), WATER_LEVEL + 0.55)
+	var yaw: float = atan2(cross_dir.x, cross_dir.y)
+	return {
+		"world_pos": Vector3(wx, deck_y, wz),
+		"rot_y": yaw,
+		"length": 15.0,
+		"width": 3.2,
+	}
 
 
 func get_dominant_biome(x: float, z: float) -> int:
 	var h: float = get_height(x, z)
 	if h > 9.5:
 		return Biome.SNOWY
-	var climate: Dictionary = sample_climate(x, z)
-	return climate["dominant"]
+	return int(sample_climate(x, z)["dominant"])
 
 
-func get_ground_color_srgb(x: float, z: float, height: float, normal_y: float) -> Color:
-	var climate: Dictionary = sample_climate(x, z)
-	var weights: PackedFloat32Array = climate["weights"]
+func get_surface_type(x: float, z: float, height: float, normal_y: float) -> String:
+	if height < WATER_LEVEL - 0.15:
+		return "water"
+	if height > 8.9:
+		return "snow"
+	if normal_y < 0.78:
+		return "stone"
+	if height < WATER_LEVEL + 0.55:
+		return "sand"
+	var biome: int = int(sample_climate(x, z)["dominant"])
+	if biome == Biome.DESERT:
+		return "sand"
+	if biome == Biome.SNOWY:
+		return "snow"
+	return "grass"
 
+
+func get_ground_color_from_weights(weights: PackedFloat32Array, height: float, normal_y: float) -> Color:
 	var col := Color(0.0, 0.0, 0.0, 1.0)
-	for i in range(6):
+	for i in range(BIOME_COUNT):
 		col += BIOME_GROUND_COLORS[i] * weights[i]
 
-	# Neve alpina em grandes altitudes.
 	if height > 8.8:
 		var snow_t: float = clampf((height - 8.8) / 2.2, 0.0, 1.0)
 		col = col.lerp(SNOW_COLOR, snow_t)
 
-	# Rocha exposta em encostas íngremes.
 	if normal_y < 0.78:
 		var rock_t: float = clampf((0.78 - normal_y) / 0.24, 0.0, 1.0)
 		col = col.lerp(ROCK_COLOR, rock_t)
 
-	# Margem de areia ao redor de lagos e rios e leito úmido submerso.
 	if height < WATER_LEVEL + 0.55:
 		var sand_t: float = clampf((WATER_LEVEL + 0.55 - height) / 0.65, 0.0, 1.0)
 		sand_t = sand_t * sand_t * (3.0 - 2.0 * sand_t)
@@ -263,21 +504,17 @@ func get_ground_color_srgb(x: float, z: float, height: float, normal_y: float) -
 	return col
 
 
-func get_grass_info(x: float, z: float, height: float, normal_y: float) -> Dictionary:
+func get_grass_info_from_weights(weights: PackedFloat32Array, height: float, normal_y: float) -> Dictionary:
 	if height < WATER_LEVEL + 0.22 or normal_y < 0.78:
 		return { "density": 0.0, "color_srgb": BIOME_GRASS_COLORS[Biome.PLAINS] }
 
-	var climate: Dictionary = sample_climate(x, z)
-	var weights: PackedFloat32Array = climate["weights"]
-
 	var density: float = 0.0
 	var grass_col := Color(0.0, 0.0, 0.0, 1.0)
-	for i in range(6):
+	for i in range(BIOME_COUNT):
 		var w: float = weights[i]
 		density += BIOME_GRASS_DENSITY[i] * w
 		grass_col += BIOME_GRASS_COLORS[i] * w
 
-	# Menos grama em areia de margem e em picos nevados.
 	if height < WATER_LEVEL + 0.60:
 		density *= clampf((height - (WATER_LEVEL + 0.22)) / 0.38, 0.0, 1.0)
 	if height > 8.2:
@@ -288,8 +525,7 @@ func get_grass_info(x: float, z: float, height: float, normal_y: float) -> Dicti
 
 
 func get_tree_spec(
-	x: float,
-	z: float,
+	biome: int,
 	height: float,
 	normal_y: float,
 	rng: RandomNumberGenerator
@@ -303,15 +539,30 @@ func get_tree_spec(
 		"trunk_radius": 0.0
 	}
 
-	if height < WATER_LEVEL + 0.42 or normal_y < 0.80:
+	if height < WATER_LEVEL + 0.26 or normal_y < 0.80:
 		return none
 
-	var biome: int = get_dominant_biome(x, z)
+	var near_shore: bool = (height < WATER_LEVEL + 0.72)
 	var roll: float = rng.randf()
+
+	# Palmeiras costeiras em praias/oásis de biomas quentes ou temperados.
+	if near_shore and (biome == Biome.DESERT or biome == Biome.SAVANNA or biome == Biome.PLAINS) and roll < 0.26:
+		var ps: float = rng.randf_range(0.88, 1.28)
+		return {
+			"kind": 4,
+			"scale": Vector3(ps, ps * rng.randf_range(0.95, 1.18), ps),
+			"foliage_srgb": Color(0.24, 0.58, 0.22).lerp(Color(0.38, 0.68, 0.24), rng.randf()),
+			"bark_srgb": Color(0.46, 0.34, 0.22),
+			"snow_cap": 0.0,
+			"trunk_radius": 0.28 * ps
+		}
+
+	if height < WATER_LEVEL + 0.42:
+		return none
 
 	match biome:
 		Biome.PLAINS:
-			if roll > 0.09:
+			if roll > 0.095:
 				return none
 			var s: float = rng.randf_range(0.85, 1.25)
 			return {
@@ -323,29 +574,41 @@ func get_tree_spec(
 				"trunk_radius": 0.36 * s
 			}
 		Biome.FOREST:
-			if roll > 0.34:
+			if roll > 0.36:
 				return none
+			var is_birch: bool = rng.randf() < 0.28
 			var s: float = rng.randf_range(0.95, 1.48)
 			return {
-				"kind": 0,
-				"scale": Vector3(s * rng.randf_range(0.90, 1.20), s * rng.randf_range(0.95, 1.18), s * rng.randf_range(0.90, 1.20)),
-				"foliage_srgb": Color(0.16, 0.44, 0.14).lerp(Color(0.30, 0.58, 0.19), rng.randf()),
-				"bark_srgb": Color(0.31, 0.21, 0.13),
+				"kind": 5 if is_birch else 0,
+				"scale": Vector3(s * rng.randf_range(0.90, 1.18), s * rng.randf_range(0.95, 1.18), s * rng.randf_range(0.90, 1.18)),
+				"foliage_srgb": Color(0.36, 0.68, 0.22).lerp(Color(0.56, 0.72, 0.24), rng.randf()) if is_birch else Color(0.16, 0.44, 0.14).lerp(Color(0.30, 0.58, 0.19), rng.randf()),
+				"bark_srgb": Color(0.84, 0.82, 0.76) if is_birch else Color(0.31, 0.21, 0.13),
 				"snow_cap": 0.0,
-				"trunk_radius": 0.38 * s
+				"trunk_radius": (0.28 if is_birch else 0.38) * s
+			}
+		Biome.CHERRY_GROVE:
+			if roll > 0.30:
+				return none
+			var s: float = rng.randf_range(0.90, 1.38)
+			return {
+				"kind": 5,
+				"scale": Vector3(s * rng.randf_range(1.02, 1.25), s * rng.randf_range(0.92, 1.12), s * rng.randf_range(1.02, 1.25)),
+				"foliage_srgb": Color(0.96, 0.62, 0.74).lerp(Color(1.0, 0.78, 0.85), rng.randf()),
+				"bark_srgb": Color(0.34, 0.22, 0.20),
+				"snow_cap": 0.0,
+				"trunk_radius": 0.30 * s
 			}
 		Biome.SAVANNA:
-			if roll > 0.12:
+			if roll > 0.13:
 				return none
-			var s: float = rng.randf_range(0.90, 1.32)
-			# Copa larga e achatada remetendo a acácias de savana.
+			var s: float = rng.randf_range(0.92, 1.34)
 			return {
-				"kind": 0,
-				"scale": Vector3(s * rng.randf_range(1.28, 1.58), s * rng.randf_range(0.76, 0.94), s * rng.randf_range(1.28, 1.58)),
-				"foliage_srgb": Color(0.42, 0.50, 0.18).lerp(Color(0.58, 0.54, 0.20), rng.randf()),
+				"kind": 3, # Acacia dedicada
+				"scale": Vector3(s, s * rng.randf_range(0.90, 1.14), s),
+				"foliage_srgb": Color(0.42, 0.52, 0.18).lerp(Color(0.60, 0.56, 0.20), rng.randf()),
 				"bark_srgb": Color(0.38, 0.29, 0.21),
 				"snow_cap": 0.0,
-				"trunk_radius": 0.38 * s
+				"trunk_radius": 0.34 * s
 			}
 		Biome.DESERT:
 			if roll > 0.085:
@@ -383,12 +646,23 @@ func get_tree_spec(
 				"snow_cap": 0.88,
 				"trunk_radius": 0.34 * s
 			}
+		Biome.SWAMP:
+			if roll > 0.22:
+				return none
+			var s: float = rng.randf_range(0.92, 1.38)
+			return {
+				"kind": 0,
+				"scale": Vector3(s * rng.randf_range(1.05, 1.30), s * rng.randf_range(0.86, 1.04), s * rng.randf_range(1.05, 1.30)),
+				"foliage_srgb": Color(0.20, 0.34, 0.16).lerp(Color(0.30, 0.42, 0.18), rng.randf()),
+				"bark_srgb": Color(0.26, 0.20, 0.15),
+				"snow_cap": 0.0,
+				"trunk_radius": 0.38 * s
+			}
 
 	return none
 
 
 func find_safe_spawn(origin_x: float = 0.0, origin_z: float = 0.0) -> Vector3:
-	# Busca em espiral até 140m um ponto seco e suave para iniciar a exploração.
 	var start_h: float = get_height(origin_x, origin_z)
 	if start_h >= WATER_LEVEL + 0.65 and get_normal(origin_x, origin_z).y >= 0.85:
 		return Vector3(origin_x, start_h, origin_z)

@@ -1,0 +1,88 @@
+[gd_scene load_steps=15 format=3]
+
+[ext_resource type="Shader" path="res://shaders/stylized_sky.gdshader" id="1_sky_shader"]
+[ext_resource type="Shader" path="res://shaders/stylized_plain.gdshader" id="2_plain_shader"]
+[ext_resource type="Shader" path="res://shaders/stylized_water.gdshader" id="3_water_shader"]
+[ext_resource type="Shader" path="res://shaders/stylized_grass.gdshader" id="4_grass_shader"]
+[ext_resource type="Shader" path="res://shaders/stylized_tree.gdshader" id="5_tree_shader"]
+[ext_resource type="Script" path="res://scripts/world/world_manager.gd" id="6_wm"]
+[ext_resource type="Script" path="res://scripts/ui/main_menu.gd" id="7_menu"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_sky"]
+shader = ExtResource("1_sky_shader")
+
+[sub_resource type="Sky" id="Sky_menu"]
+sky_material = SubResource("ShaderMaterial_sky")
+process_mode = 2
+radiance_size = 0
+
+[sub_resource type="Environment" id="Environment_menu"]
+background_mode = 2
+sky = SubResource("Sky_menu")
+ambient_light_source = 2
+ambient_light_color = Color(0.56, 0.72, 0.86, 1)
+ambient_light_energy = 0.64
+reflected_light_source = 1
+tonemap_mode = 2
+tonemap_exposure = 1.0
+fog_enabled = true
+fog_mode = 1
+fog_light_color = Color(0.64, 0.81, 0.94, 1)
+fog_density = 0.55
+fog_sky_affect = 0.14
+fog_depth_begin = 32.0
+fog_depth_end = 76.0
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_plain"]
+shader = ExtResource("2_plain_shader")
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_water"]
+shader = ExtResource("3_water_shader")
+shader_parameter/sun_direction = Vector3(0.256, 0.38, -0.889)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_grass"]
+shader = ExtResource("4_grass_shader")
+shader_parameter/sun_direction = Vector3(0.256, 0.38, -0.889)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_tree"]
+shader = ExtResource("5_tree_shader")
+
+[node name="MainMenu" type="Node3D" node_paths=PackedStringArray("preview_world", "preview_camera")]
+script = ExtResource("7_menu")
+preview_world = NodePath("PreviewWorld")
+preview_camera = NodePath("PreviewCamera")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_menu")
+
+[node name="SunLight" type="DirectionalLight3D" parent="."]
+position = Vector3(0, 14, 0)
+rotation = Vector3(-0.39, 2.86, 0)
+light_color = Color(1, 0.92, 0.76, 1)
+light_energy = 1.25
+shadow_enabled = true
+shadow_bias = 0.04
+shadow_opacity = 0.52
+directional_shadow_mode = 0
+directional_shadow_max_distance = 40.0
+
+[node name="PreviewWorld" type="Node3D" parent="." node_paths=PackedStringArray("camera", "world_environment")]
+script = ExtResource("6_wm")
+plain_material = SubResource("ShaderMaterial_plain")
+water_material = SubResource("ShaderMaterial_water")
+grass_material = SubResource("ShaderMaterial_grass")
+tree_material = SubResource("ShaderMaterial_tree")
+camera = NodePath("../PreviewCamera")
+world_environment = NodePath("../WorldEnvironment")
+initial_seed = "2026"
+chunk_render_radius = 2
+grass_tufts_per_chunk = 320
+max_grass_distance = 38.0
+is_menu_preview = true
+
+[node name="PreviewCamera" type="Camera3D" parent="."]
+position = Vector3(26, 12, 0)
+current = true
+fov = 60.0
+near = 0.2
+far = 110.0

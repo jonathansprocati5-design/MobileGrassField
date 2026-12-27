@@ -1,9 +1,12 @@
-name: Build Android APK (Godot 4)
+name: Build Android APK (Godot 4 Release)
 
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 env:
   GODOT_VERSION: "4.4.1"
@@ -11,16 +14,16 @@ env:
 
 jobs:
   build-apk:
-    name: Exportar APK Android
+    name: Exportar APK Release Android
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout do repositório
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Cache do Godot e templates de exportação
         id: cache-godot
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             /tmp/godot-bin
@@ -44,10 +47,35 @@ jobs:
           mv /tmp/godot-tpl/templates/* ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
           rm -rf /tmp/godot.zip /tmp/templates.tpz /tmp/godot-tpl
 
-      - name: Configurar Android SDK e keystore de debug
+      - name: Configurar Android SDK e keystore de release
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
         run: |
           mkdir -p ~/.android ~/.config/godot build
 
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_ALIAS" ] && [ -n "$KEYSTORE_PASS" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > /tmp/release.keystore
+            REL_USER="$KEYSTORE_ALIAS"
+            REL_PASS="$KEYSTORE_PASS"
+            echo "Usando keystore persistente configurada nos Secrets."
+          else
+            REL_USER="mgfrelease"
+            REL_PASS="mgfrelease123"
+            keytool -genkeypair -v \
+              -keystore /tmp/release.keystore \
+              -storepass "$REL_PASS" \
+              -alias "$REL_USER" \
+              -keypass "$REL_PASS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=MobileGrassField,O=MobileGrassField,C=BR"
+            echo "Gerada keystore de release temporária (sem secrets obrigatórios)."
+          fi
+
+          # Também cria debug keystore caso o editor settings peça
           keytool -genkeypair -v \
             -keystore ~/.android/debug.keystore \
             -storepass android \
@@ -57,6 +85,11 @@ jobs:
             -keysize 2048 \
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
+
+          # Injeta dados de release keystore no export_presets.cfg apenas durante o CI
+          sed -i "s|^keystore/release=.*|keystore/release=\"/tmp/release.keystore\"|" export_presets.cfg
+          sed -i "s|^keystore/release_user=.*|keystore/release_user=\"${REL_USER}\"|" export_presets.cfg
+          sed -i "s|^keystore/release_password=.*|keystore/release_password=\"${REL_PASS}\"|" export_presets.cfg
 
           JAVA_PATH="${JAVA_HOME_17_X64:-${JAVA_HOME}}"
           SETTINGS_FILE="$HOME/.config/godot/editor_settings-4.4.tres"
@@ -71,25 +104,46 @@ jobs:
           export/android/debug_keystore_pass = "android"
           EOF
 
-          cat "$SETTINGS_FILE"
-
-      - name: Importar recursos e exportar APK Android
+      - name: Importar recursos, smoke tests headless e exportar APK Release
+        id: export-step
         run: |
           GODOT_BIN="/tmp/godot-bin/Godot_v${GODOT_RELEASE}_linux.x86_64"
-          "$GODOT_BIN" --headless --import --quit 2>&1 | tee /tmp/godot-import.log
-          "$GODOT_BIN" --headless --export-debug "Android" build/MobileGrassField.apk 2>&1 | tee /tmp/godot-export.log
+          VERSION_NAME="$(grep '^version/name=' export_presets.cfg | cut -d'"' -f2)"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
 
-          if grep -qE "SCRIPT ERROR:|Parse Error:|Failed to load script|SHADER ERROR|Failed to load resource|ERROR:.*res://" /tmp/godot-import.log /tmp/godot-export.log; then
-            echo "::error::Erros de compilação GDScript, shader ou recurso detectados nos logs do Godot."
+          "$GODOT_BIN" --headless --import --quit 2>&1 | tee /tmp/godot-import.log
+          "$GODOT_BIN" --headless --quit-after 6 2>&1 | tee /tmp/godot-smoke-menu.log
+          "$GODOT_BIN" --headless res://scenes/main_plain.tscn --quit-after 6 2>&1 | tee /tmp/godot-smoke-game.log
+          "$GODOT_BIN" --headless --export-release "Android" "build/MobileGrassField-v${VERSION_NAME}.apk" 2>&1 | tee /tmp/godot-export.log
+
+          if grep -qE "SCRIPT ERROR:|Parse Error:|Failed to load script|SHADER ERROR|Failed to load resource|ERROR:.*res://" \
+            /tmp/godot-import.log /tmp/godot-smoke-menu.log /tmp/godot-smoke-game.log /tmp/godot-export.log; then
+            echo "::error::Erros de GDScript, shader ou recurso detectados nos logs do Godot."
             exit 1
           fi
 
-          ls -lh build/MobileGrassField.apk
-          test -s build/MobileGrassField.apk
+          ls -lh "build/MobileGrassField-v${VERSION_NAME}.apk"
+          test -s "build/MobileGrassField-v${VERSION_NAME}.apk"
 
-      - name: Disponibilizar APK para download
-        uses: actions/upload-artifact@v4
+      - name: Disponibilizar APK como Artifact
+        uses: actions/upload-artifact@v7
         with:
           name: MobileGrassField-Android-APK
-          path: build/MobileGrassField.apk
+          path: build/MobileGrassField-v${{ steps.export-step.outputs.version_name }}.apk
           if-no-files-found: error
+
+      - name: Publicar APK na aba Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_NAME: ${{ steps.export-step.outputs.version_name }}
+        run: |
+          TAG="v${VERSION_NAME}"
+          APK_FILE="build/MobileGrassField-v${VERSION_NAME}.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" --clobber
+          else
+            gh release create "$TAG" "$APK_FILE" \
+              --title "MobileGrassField ${TAG}" \
+              --notes "Build release Android (arm64-v8a) gerado automaticamente via GitHub Actions." \
+              --latest
+          fi

@@ -1,55 +1,53 @@
-# MobileGrassField (Godot 4 — Mobile Renderer)
+# MobileGrassField (v1.0.0)
 
-Projeto base leve para jogo mobile 3D em **Godot 4.4 (Mobile Renderer)**, agora com **geração procedural infinita por Seed (estilo Minecraft)**, **6 biomas**, **árvores low-poly instanciadas**, **lagos e rios automáticos** e **compilação automática de APK direto no GitHub Actions**.
+Jogo de exploração infinita estilizado em **Godot 4.4.1 (Mobile Renderer)**, otimizado para celulares Android (`arm64-v8a`), com geração procedural de mundos por seed, estruturas, ciclo dia/noite, clima dinâmico, fauna, personagem 3D e construção modular — tudo **100% procedural** (sem assets pesados externos) e compilado automaticamente pelo **GitHub Actions**.
 
-## Novidades da v0.4.0
+## Principais Recursos (v1.0.0)
 
-- **Geração por Seed estilo Minecraft (`WorldGenerator`)**:
-  - Aceita números (`42819`, `-12345`) ou texto livre (`brasil`, `floresta`), com botão **`🎲 Aleatória`** direto no menu `⚙ Config`.
-  - Mesmo mundo 100% reproduzível a partir da mesma seed usando `FastNoiseLite` (C++) e RNG determinístico por chunk.
-- **Mundo infinito em chunks (`WorldManager` + `WorldChunk`)**:
-  - Streaming contínuo de chunks `24×24m` (constrói no máximo 1 chunk/frame durante a exploração para evitar travadas).
-  - *Frustum culling* explícito (6 planos da câmera) + LOD de grama por distância + água criada sob demanda apenas onde há lagos/rios.
-  - Navegação infinita: atravessa rios/lagos nadando suavemente e desvia dos troncos das árvores sem `StaticBody3D` pesado.
-- **6 Biomas com transição contínua**:
-  - **Planície**, **Floresta**, **Savana**, **Deserto**, **Taiga** e **Montanhas Nevadas** (neve alpina acima de `9.5m` e rocha em encostas íngremes).
-- **Árvores e vegetação low-poly via GPU Instancing (`WorldMeshes` + `stylized_tree.gdshader`)**:
-  - Carvalhos, acácias de savana (copas achatadas), pinheiros (com neve em altitude/neve), cactos do deserto e pedras coloridas por bioma.
-  - Vento compartilhado nas copas das árvores e na grama (com interação ao caminhar).
-- **HUD e Configurações Mobile (`SettingsMenu`)**:
-  - Selo superior esquerdo mostra `FPS`, escala 3D, `Chunks visíveis/carregados`, bioma atual, coordenadas `X/Z` e `Seed` ativa.
-  - Controles de **Mundo & Seed**, **Alcance de Chunks (2–5)**, **Renderização Real**, **Física da Grama/Árvores** e **Raios de Sol**.
+1. **Menu Principal, Mundos Salvos & Persistência**
+   - Cenário 3D ao vivo orbitado pela câmera.
+   - Botões **Continuar**, **Novo Mundo** (nome + seed + visual do personagem), **Mundos Salvos** (jogar/excluir) e **Configurações**.
+   - Salvamento automático de configurações (`user://settings.cfg`) e progresso do mundo (`user://worlds/`: seed, posição, horário, inventário, construções, recursos coletados, descobertas e distância).
+   - Auto-save periódico (30s) e ao minimizar o app Android (`NOTIFICATION_APPLICATION_PAUSED`).
 
----
+2. **HUD Mobile Completo & Modo Foto**
+   - Suporte a *safe-area* (notch/câmera frontal), botão **Voltar** do Android (Pausa) e **Modo Canhoto**.
+   - **Bússola** superior com cardeais, relógio e marcador da estrutura mais próxima.
+   - **Minimapa** leve (48×48 atualizado a cada ~4,5m) com biomas, água e estruturas.
+   - **Diário de Exploração** (biomas, estruturas, relíquias, distância e receitas).
+   - **Hotbar** com 5 slots touch (`Coletar`, `Fogueira`, `Barraca`, `Ponte`, `Fruta`).
+   - Botão de **Modo Foto** (`👁`) para ocultar o HUD.
 
-## Como baixar o APK compilado pelo celular
+3. **Personagem 3D & Câmera 1ª/3ª Pessoa**
+   - Avatar low-poly articulado com **6 paletas de roupa** e **4 estilos de chapéu**.
+   - Câmera alternável entre 1ª pessoa (com *head-bob*) e 3ª pessoa protegida contra atravessar o terreno.
+   - Física completa: gravidade, pulo com *coyote time*, corrida com stamina, natação, limite de inclinação, colisão com árvores/pedras/estruturas, pontes caminháveis e partículas nos pés (água/areia/neve).
 
-1. Abra a aba **Actions** do repositório no GitHub.
-2. Abra a execução mais recente de **Build Android APK (Godot 4)**.
-3. Role até **Artifacts** e baixe **`MobileGrassField-Android-APK`**.
-4. Extraia o `.zip` no celular e instale o `MobileGrassField.apk`.
+4. **Mundo Infinito (8 Biomas), Estruturas & Flora**
+   - Seed determinística estilo Minecraft com `FastNoiseLite`.
+   - **8 biomas:** Planície, Floresta, Savana, Deserto, Taiga, Montanhas Nevadas, Bosque de Cerejeiras e Pântano.
+   - **6 árvores dedicadas:** carvalho, pinheiro, cacto, acácia, palmeira costeira e bétula/cerejeira + LOD distante (`tree_lod_mesh`).
+   - **Flora secundária:** flores coloridas, arbustos de frutas, cogumelos e vitórias-régias.
+   - **Estruturas/POIs niveladas:** Vilas com moinho giratório e casas iluminadas à noite, Acampamento da Floresta, Posto da Savana, Ruínas do Deserto, Chalé da Taiga, Santuário Nevado, Cabana do Pântano e **pontes de madeira sobre rios**.
 
----
+5. **Ciclo Dia/Noite, Clima, Fauna & Áudio Procedural**
+   - Sol/lua dinâmicos, estrelas cintilantes à noite, sincronia de luz/neblina/água/grama/raios de sol e luzes noturnas nas vilas.
+   - Clima adaptado ao bioma: **chuva**, **neve** e **poeira** com nuvens escuras e vento variável.
+   - Animais por bioma (ovelha, coelho, veado, camelo, raposa), peixes, pássaros em bando, borboletas/vagalumes e **NPCs moradores** que indicam a direção de estruturas reais.
+   - **AudioManager 100% procedural:** passos por superfície, ações (cortar, minerar, construir, coletar, pular), ambiências por bioma e música suave.
 
-## Estrutura principal
+6. **Performance Mobile & Arquitetura**
+   - Cache de grade de altura/clima por chunk + **WorkerThreadPool** assíncrono (elimina engasgos ao explorar).
+   - **Floating Origin** automático ao passar de ±1.600m.
+   - Sombra assada barata na grama sob a copa das árvores, frustum culling, desligamento de sombras distantes e **DRS (Escala Dinâmica de Resolução)**.
+   - Ícones adaptativos PNG, boot splash e APK **Release** apenas `arm64-v8a`.
 
-```text
-scripts/
-├── world/
-│   ├── world_generator.gd    # Seed estilo Minecraft, Multi-Noise, 6 biomas, rios e árvores
-│   ├── world_meshes.gd       # Malhas low-poly compartilhadas (grama, carvalho, pinheiro, cacto, pedra)
-│   ├── world_chunk.gd        # Construtor de chunk (terreno, água, grama, árvores, colisores)
-│   └── world_manager.gd      # Streaming infinito, frustum culling, LOD e física
-├── movement/
-│   └── plain_explorer.gd     # Exploração infinita, natação leve e colisão com troncos
-├── input/                    # Controle flutuante multitouch e área de câmera
-├── effects/                  # Raios de sol (God Rays)
-└── ui/                       # Menu de configurações (Seed, Render, Física, Raios)
-shaders/
-├── stylized_plain.gdshader   # Terreno com cores contínuas de biomas (vertex color)
-├── stylized_grass.gdshader   # Grama por bioma com vento e interação
-├── stylized_tree.gdshader    # Árvores com tronco/copa separados, vento e neve
-├── stylized_water.gdshader   # Água infinita por profundidade de chunk (UV.x)
-├── stylized_sky.gdshader     # Céu atmosférico leve com nuvens e sol
-└── sun_rays.gdshader         # Raios de sol mobile (8 amostras com discard)
-```
+## Download no Celular
+
+Cada push na `main` gera automaticamente o APK release na aba **Releases** (`MobileGrassField-v1.0.0.apk`) e como artifact do **GitHub Actions**.
+
+### Keystore persistente (opcional)
+Sem secrets, o workflow gera uma keystore de release automaticamente para compilar sem configuração. Se quiser manter a mesma assinatura entre atualizações (para preservar saves ao atualizar o APK sem desinstalar), adicione os Secrets no repositório:
+- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_ALIAS`
+- `ANDROID_KEYSTORE_PASS`

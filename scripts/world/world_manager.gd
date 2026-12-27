@@ -1,10 +1,17 @@
 class_name WorldManager
 extends Node3D
 
-## Gerencia streaming infinito de chunks ao redor do jogador por seed (estilo Minecraft),
-## frustum culling (6 planos da câmera), LOD de grama e física compartilhada de vento.
+## Gerencia streaming infinito de chunks com WorkerThreadPool, Floating Origin,
+## frustum culling, LOD de grama/árvores/sombras, colisões (árvores, pedras, estruturas),
+## pontes caminháveis, coleta de recursos e sincronia de física/vento/noite.
 
-signal world_regenerated(seed_text: String, seed_int: int, spawn_pos: Vector3)
+signal world_regenerated(seed_text: String, seed_int: int, spawn_pos_local: Vector3)
+signal origin_shifted(shift_delta: Vector3)
+signal chunk_loaded(chunk_node: WorldChunk)
+signal chunk_unloaded(coord: Vector2i)
+
+const FLOATING_ORIGIN_THRESHOLD: float = 1600.0
+const MAX_PARALLEL_TASKS: int = 2
 
 @export var plain_material: ShaderMaterial
 @export var water_material: ShaderMaterial
@@ -20,36 +27,67 @@ signal world_regenerated(seed_text: String, seed_int: int, spawn_pos: Vector3)
 @export_range(2, 5, 1) var chunk_render_radius: int = 3
 @export_range(200, 1400, 50) var grass_tufts_per_chunk: int = 1050
 @export_range(18.0, 90.0, 2.0) var max_grass_distance: float = 46.0
+@export var is_menu_preview: bool = false
 
 var visible_chunk_count: int = 0
 var loaded_chunk_count: int = 0
 var current_seed_text: String = "2026"
 var current_seed_int: int = 2026
+var world_origin_offset: Vector3 = Vector3.ZERO
 
 var _generator: WorldGenerator
 var _meshes: WorldMeshes
+var _struct_meshes: StructureMeshes
 var _materials: Dictionary = {}
 var _loaded_chunks: Dictionary = {}
 var _build_queue: Array[Vector2i] = []
 var _last_center_chunk := Vector2i(999999, 999999)
 var _spawn_xz := Vector2.ZERO
 
+# WorkerThreadPool state
+var _mutex := Mutex.new()
+var _active_tasks: Array[int] = []
+var _in_flight_coords: Dictionary = {}
+var _completed_data: Array[Dictionary] = []
+var _generation_id: int = 0
+
+# Extra colliders / bridges from player-built structures
+var _player_colliders: Array[Dictionary] = []
+var _player_bridges: Array[Dictionary] = []
+
 var _grass_density_scale: float = 1.0
+var _shadows_enabled: bool = true
 var _physics_mode: int = 2
 var _physics_rate_hz: float = 0.0
 var _wind_strength: float = 0.22
+var _wind_multiplier: float = 1.0
 var _wind_speed: float = 1.9
 var _interaction_strength: float = 0.80
 var _elapsed_time: float = 0.0
 var _stepped_sim_time: float = 0.0
 var _step_accumulator: float = 0.0
+var _night_factor: float = 0.0
 
 
 func _ready() -> void:
 	_generator = WorldGenerator.new()
 	_meshes = WorldMeshes.new()
+	_struct_meshes = StructureMeshes.new()
 	_ensure_materials()
-	set_seed_and_rebuild(initial_seed)
+	var boot_seed: String = initial_seed
+	var boot_pos: Variant = null
+	if not is_menu_preview and GameState != null:
+		var w: Dictionary = GameState.ensure_active_world()
+		boot_seed = str(w.get("seed_text", initial_seed))
+		if bool(w.get("has_saved_pos", false)):
+			var p_arr: Array = w.get("player_pos", [])
+			if p_arr.size() >= 3:
+				boot_pos = Vector3(float(p_arr[0]), float(p_arr[1]), float(p_arr[2]))
+	set_seed_and_rebuild(boot_seed, not is_menu_preview, boot_pos)
+
+
+func _exit_tree() -> void:
+	_wait_all_tasks()
 
 
 func _ensure_materials() -> void:
@@ -81,60 +119,189 @@ func _ensure_materials() -> void:
 	}
 
 
-func set_seed_and_rebuild(raw_seed: String) -> Vector3:
+func get_meshes() -> WorldMeshes:
+	return _meshes
+
+
+func get_structure_meshes() -> StructureMeshes:
+	return _struct_meshes
+
+
+func local_to_world(local_pos: Vector3) -> Vector3:
+	return local_pos + world_origin_offset
+
+
+func world_to_local(world_pos: Vector3) -> Vector3:
+	return world_pos - world_origin_offset
+
+
+func set_seed_and_rebuild(raw_seed: String, teleport_explorer: bool = true, custom_spawn_world: Variant = null) -> Vector3:
+	_wait_all_tasks()
+	_generation_id += 1
+
 	for key in _loaded_chunks.keys():
 		var chunk_node: WorldChunk = _loaded_chunks[key]
 		if is_instance_valid(chunk_node):
 			chunk_node.queue_free()
 	_loaded_chunks.clear()
 	_build_queue.clear()
+	_in_flight_coords.clear()
+	_mutex.lock()
+	_completed_data.clear()
+	_mutex.unlock()
+
+	_player_colliders.clear()
+	_player_bridges.clear()
 	loaded_chunk_count = 0
 	visible_chunk_count = 0
+	world_origin_offset = Vector3.ZERO
+	_push_origin_uniform()
 
 	_generator.configure(raw_seed)
 	current_seed_text = _generator.seed_text
 	current_seed_int = _generator.world_seed
 
-	var spawn_pos: Vector3 = _generator.find_safe_spawn(0.0, 0.0)
-	_spawn_xz = Vector2(spawn_pos.x, spawn_pos.z)
-	var center_chunk: Vector2i = _world_to_chunk(spawn_pos.x, spawn_pos.z)
+	var spawn_world: Vector3 = _generator.find_safe_spawn(0.0, 0.0)
+	_spawn_xz = Vector2(spawn_world.x, spawn_world.z)
+
+	var target_world: Vector3 = spawn_world
+	if custom_spawn_world is Vector3:
+		target_world = custom_spawn_world
+
+	# Centraliza floating origin caso carregue um save distante.
+	var snap_x: float = floor(target_world.x / WorldGenerator.CHUNK_SIZE) * WorldGenerator.CHUNK_SIZE
+	var snap_z: float = floor(target_world.z / WorldGenerator.CHUNK_SIZE) * WorldGenerator.CHUNK_SIZE
+	if absf(snap_x) > FLOATING_ORIGIN_THRESHOLD or absf(snap_z) > FLOATING_ORIGIN_THRESHOLD:
+		world_origin_offset = Vector3(snap_x, 0.0, snap_z)
+		_push_origin_uniform()
+
+	var center_chunk: Vector2i = _world_to_chunk(target_world.x, target_world.z)
 	_last_center_chunk = center_chunk
 
-	# Constrói imediatamente a área 3x3 ao redor do spawn para o jogador nunca nascer no vazio.
+	# Constrói imediatamente a área 3x3 ao redor do jogador.
+	var harvested_snap: Dictionary = _get_harvested_snapshot()
 	for dz in range(-1, 2):
 		for dx in range(-1, 2):
-			_create_chunk_sync(Vector2i(center_chunk.x + dx, center_chunk.y + dz))
+			var c := Vector2i(center_chunk.x + dx, center_chunk.y + dz)
+			var data: Dictionary = WorldChunk.compute_chunk_data(c, _generator, _spawn_xz, grass_tufts_per_chunk, harvested_snap)
+			_instantiate_chunk_data(data, harvested_snap)
 
 	_refresh_chunk_window(center_chunk)
 	_update_fog_and_camera()
 	apply_physics_settings(_physics_mode, _physics_rate_hz, _wind_strength, _wind_speed, _interaction_strength)
 
-	if explorer_node != null:
+	var target_local: Vector3 = world_to_local(target_world)
+	if teleport_explorer and explorer_node != null:
 		if explorer_node.has_method("teleport_to"):
-			explorer_node.call("teleport_to", spawn_pos)
+			explorer_node.call("teleport_to", target_local)
 		else:
-			explorer_node.position = spawn_pos
+			explorer_node.position = target_local
 
-	world_regenerated.emit(current_seed_text, current_seed_int, spawn_pos)
-	return spawn_pos
+	world_regenerated.emit(current_seed_text, current_seed_int, target_local)
+	return target_local
 
 
 func _process(delta: float) -> void:
-	var focus_pos: Vector3 = _get_focus_position()
-	var center_chunk: Vector2i = _world_to_chunk(focus_pos.x, focus_pos.z)
+	_prune_finished_tasks()
+
+	var focus_local: Vector3 = _get_focus_position_local()
+	_check_floating_origin(focus_local)
+	focus_local = _get_focus_position_local()
+	var focus_world: Vector3 = local_to_world(focus_local)
+	var center_chunk: Vector2i = _world_to_chunk(focus_world.x, focus_world.z)
 
 	if center_chunk != _last_center_chunk:
 		_last_center_chunk = center_chunk
 		_refresh_chunk_window(center_chunk)
 
-	# Streaming suave: constrói no máximo 1 chunk por frame (o mais próximo da câmera).
-	if not _build_queue.is_empty():
+	# Dispara até 2 tasks de geração em paralelo no WorkerThreadPool.
+	while _active_tasks.size() < MAX_PARALLEL_TASKS and not _build_queue.is_empty():
 		var next_coord: Vector2i = _build_queue.pop_front()
-		if not _loaded_chunks.has(next_coord):
-			_create_chunk_sync(next_coord)
+		if _loaded_chunks.has(next_coord) or _in_flight_coords.has(next_coord):
+			continue
+		_dispatch_chunk_task(next_coord)
 
-	_update_culling_and_lod()
+	# Aplica no máximo 1 chunk pronto por frame na thread principal.
+	var ready_data: Dictionary = {}
+	_mutex.lock()
+	if not _completed_data.is_empty():
+		ready_data = _completed_data.pop_front()
+	_mutex.unlock()
+	if not ready_data.is_empty() and int(ready_data.get("_gen_id", -1)) == _generation_id:
+		var coord: Vector2i = ready_data["coord"]
+		_in_flight_coords.erase(coord)
+		if not _loaded_chunks.has(coord):
+			_instantiate_chunk_data(ready_data, _get_harvested_snapshot())
+
+	_update_culling_lod_and_anim(delta)
 	_update_physics_uniforms(delta)
+
+
+func _dispatch_chunk_task(coord: Vector2i) -> void:
+	var gen_ref: WorldGenerator = _generator
+	var spawn_copy: Vector2 = _spawn_xz
+	var grass_max: int = grass_tufts_per_chunk
+	var harv_snap: Dictionary = _get_harvested_snapshot()
+	var gen_id_copy: int = _generation_id
+
+	_in_flight_coords[coord] = true
+	var tid: int = WorkerThreadPool.add_task(func() -> void:
+		var data: Dictionary = WorldChunk.compute_chunk_data(coord, gen_ref, spawn_copy, grass_max, harv_snap)
+		data["_gen_id"] = gen_id_copy
+		_mutex.lock()
+		_completed_data.append(data)
+		_mutex.unlock()
+	)
+	_active_tasks.append(tid)
+
+
+func _prune_finished_tasks() -> void:
+	var remaining: Array[int] = []
+	for tid in _active_tasks:
+		if WorkerThreadPool.is_task_completed(tid):
+			WorkerThreadPool.wait_for_task_completion(tid)
+		else:
+			remaining.append(tid)
+	_active_tasks = remaining
+
+
+func _wait_all_tasks() -> void:
+	for tid in _active_tasks:
+		WorkerThreadPool.wait_for_task_completion(tid)
+	_active_tasks.clear()
+
+
+func _instantiate_chunk_data(data: Dictionary, harvested_snap: Dictionary) -> void:
+	var chunk := WorldChunk.new()
+	add_child(chunk)
+	chunk.apply_chunk_data(data, _meshes, _struct_meshes, _materials, world_origin_offset, harvested_snap)
+	_loaded_chunks[chunk.chunk_coord] = chunk
+	loaded_chunk_count = _loaded_chunks.size()
+	chunk_loaded.emit(chunk)
+
+
+func _check_floating_origin(focus_local: Vector3) -> void:
+	if is_menu_preview:
+		return
+	if absf(focus_local.x) < FLOATING_ORIGIN_THRESHOLD and absf(focus_local.z) < FLOATING_ORIGIN_THRESHOLD:
+		return
+	var shift_x: float = floor(focus_local.x / WorldGenerator.CHUNK_SIZE) * WorldGenerator.CHUNK_SIZE
+	var shift_z: float = floor(focus_local.z / WorldGenerator.CHUNK_SIZE) * WorldGenerator.CHUNK_SIZE
+	var shift := Vector3(shift_x, 0.0, shift_z)
+	world_origin_offset += shift
+	_push_origin_uniform()
+	for coord in _loaded_chunks.keys():
+		var chunk: WorldChunk = _loaded_chunks[coord]
+		if is_instance_valid(chunk):
+			chunk.refresh_origin(world_origin_offset)
+	origin_shifted.emit(shift)
+
+
+func _push_origin_uniform() -> void:
+	if plain_material != null:
+		plain_material.set_shader_parameter("world_origin_offset", world_origin_offset)
+	if water_material != null:
+		water_material.set_shader_parameter("world_origin_offset", world_origin_offset)
 
 
 func _refresh_chunk_window(center: Vector2i) -> void:
@@ -152,6 +319,7 @@ func _refresh_chunk_window(center: Vector2i) -> void:
 		_loaded_chunks.erase(coord)
 		if is_instance_valid(chunk):
 			chunk.queue_free()
+		chunk_unloaded.emit(coord)
 
 	_build_queue.clear()
 	var r: int = chunk_render_radius
@@ -164,26 +332,18 @@ func _refresh_chunk_window(center: Vector2i) -> void:
 			if d_sq > r_sq:
 				continue
 			var coord := Vector2i(center.x + dx, center.y + dz)
-			if _loaded_chunks.has(coord):
+			if _loaded_chunks.has(coord) or _in_flight_coords.has(coord):
 				continue
 			candidates.append({ "coord": coord, "dist_sq": d_sq })
 
-	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["dist_sq"] < b["dist_sq"])
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["dist_sq"]) < float(b["dist_sq"]))
 	for item in candidates:
 		_build_queue.append(item["coord"])
 
 	loaded_chunk_count = _loaded_chunks.size()
 
 
-func _create_chunk_sync(coord: Vector2i) -> void:
-	var chunk := WorldChunk.new()
-	add_child(chunk)
-	chunk.build(coord, _generator, _meshes, _materials, _spawn_xz, grass_tufts_per_chunk)
-	_loaded_chunks[coord] = chunk
-	loaded_chunk_count = _loaded_chunks.size()
-
-
-func _update_culling_and_lod() -> void:
+func _update_culling_lod_and_anim(delta: float) -> void:
 	var active_cam: Camera3D = camera if camera != null else get_viewport().get_camera_3d()
 	if active_cam == null:
 		return
@@ -212,7 +372,8 @@ func _update_culling_and_lod() -> void:
 		vis_count += 1
 		var dx: float = center.x - cam_pos.x
 		var dz: float = center.z - cam_pos.z
-		chunk.update_grass_lod(sqrt(dx * dx + dz * dz), _grass_density_scale, max_grass_distance)
+		chunk.update_lod(sqrt(dx * dx + dz * dz), _grass_density_scale, max_grass_distance, _shadows_enabled)
+		chunk.update_animations(delta, _night_factor)
 
 	visible_chunk_count = vis_count
 	loaded_chunk_count = _loaded_chunks.size()
@@ -251,10 +412,10 @@ func _update_fog_and_camera() -> void:
 		env.fog_depth_begin = maxf(max_world_dist * 0.56, 30.0)
 		env.fog_depth_end = maxf(max_world_dist + 18.0, 74.0)
 	if camera != null:
-		camera.far = maxf(max_world_dist + 36.0, 108.0)
+		camera.far = maxf(max_world_dist + 42.0, 114.0)
 
 
-func _get_focus_position() -> Vector3:
+func _get_focus_position_local() -> Vector3:
 	if explorer_node != null:
 		return explorer_node.global_position
 	if camera != null:
@@ -262,32 +423,116 @@ func _get_focus_position() -> Vector3:
 	return Vector3.ZERO
 
 
-func _world_to_chunk(x: float, z: float) -> Vector2i:
+func _world_to_chunk(wx: float, wz: float) -> Vector2i:
 	return Vector2i(
-		int(floor(x / WorldGenerator.CHUNK_SIZE)),
-		int(floor(z / WorldGenerator.CHUNK_SIZE))
+		int(floor(wx / WorldGenerator.CHUNK_SIZE)),
+		int(floor(wz / WorldGenerator.CHUNK_SIZE))
 	)
 
 
-func get_height_at(x: float, z: float) -> float:
+func _get_harvested_snapshot() -> Dictionary:
+	if is_menu_preview or GameState == null or GameState.active_world.is_empty():
+		return {}
+	var raw: Variant = GameState.active_world.get("harvested_keys", {})
+	if raw is Dictionary:
+		return raw.duplicate()
+	return {}
+
+
+func get_height_at(local_x: float, local_z: float) -> float:
 	if _generator == null:
 		return 0.0
-	return _generator.get_height(x, z)
+	return _generator.get_height(local_x + world_origin_offset.x, local_z + world_origin_offset.z)
+
+
+func get_walkable_height_at(local_x: float, local_z: float) -> float:
+	var wx: float = local_x + world_origin_offset.x
+	var wz: float = local_z + world_origin_offset.z
+	var h: float = _generator.get_height(wx, wz) if _generator != null else 0.0
+
+	var center: Vector2i = _world_to_chunk(wx, wz)
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var c := Vector2i(center.x + dx, center.y + dz)
+			if not _loaded_chunks.has(c):
+				continue
+			var chunk: WorldChunk = _loaded_chunks[c]
+			if not is_instance_valid(chunk):
+				continue
+			for bb in chunk.bridge_boxes:
+				var deck_y: float = _eval_bridge_box(wx, wz, bb)
+				if deck_y > h:
+					h = deck_y
+
+	for pb in _player_bridges:
+		var deck_y: float = _eval_bridge_box(wx, wz, pb)
+		if deck_y > h:
+			h = deck_y
+
+	return h
+
+
+func _eval_bridge_box(wx: float, wz: float, bb: Dictionary) -> float:
+	var bp: Vector3 = bb["world_pos"]
+	var rel := Vector2(wx - bp.x, wz - bp.z)
+	var yaw: float = float(bb["rot_y"])
+	var c: float = cos(-yaw)
+	var s: float = sin(-yaw)
+	var lx: float = rel.x * c - rel.y * s
+	var lz: float = rel.x * s + rel.y * c
+	if absf(lx) <= float(bb["half_w"]) and absf(lz) <= float(bb["half_l"]):
+		return float(bb["deck_y"])
+	return -9999.0
+
+
+func get_normal_at(local_x: float, local_z: float) -> Vector3:
+	if _generator == null:
+		return Vector3.UP
+	return _generator.get_normal(local_x + world_origin_offset.x, local_z + world_origin_offset.z)
 
 
 func get_water_level() -> float:
 	return WorldGenerator.WATER_LEVEL
 
 
-func get_biome_name_at(x: float, z: float) -> String:
+func get_biome_at(local_x: float, local_z: float) -> int:
 	if _generator == null:
-		return ""
-	return WorldGenerator.get_biome_name(_generator.get_dominant_biome(x, z))
+		return WorldGenerator.Biome.PLAINS
+	return _generator.get_dominant_biome(local_x + world_origin_offset.x, local_z + world_origin_offset.z)
 
 
-func resolve_tree_collisions(pos_xz: Vector2, player_radius: float) -> Vector2:
-	var center: Vector2i = _world_to_chunk(pos_xz.x, pos_xz.y)
-	var out_pos: Vector2 = pos_xz
+func get_biome_name_at(local_x: float, local_z: float) -> String:
+	return WorldGenerator.get_biome_name(get_biome_at(local_x, local_z))
+
+
+func get_surface_at(local_x: float, local_z: float, player_local_y: float) -> String:
+	var wx: float = local_x + world_origin_offset.x
+	var wz: float = local_z + world_origin_offset.z
+	var gh: float = _generator.get_height(wx, wz) if _generator != null else 0.0
+	var wh: float = get_walkable_height_at(local_x, local_z)
+	if wh > gh + 0.15 and absf(player_local_y - wh) < 0.45:
+		return "stone"
+	var ny: float = _generator.get_normal(wx, wz).y if _generator != null else 1.0
+	return _generator.get_surface_type(wx, wz, gh, ny) if _generator != null else "grass"
+
+
+func get_spawn_local() -> Vector3:
+	if _generator == null:
+		return Vector3.ZERO
+	var h: float = _generator.get_height(_spawn_xz.x, _spawn_xz.y)
+	return world_to_local(Vector3(_spawn_xz.x, h, _spawn_xz.y))
+
+
+func find_nearest_poi_world(world_x: float, world_z: float, max_cells: int = 3, exclude_id: String = "") -> Dictionary:
+	if _generator == null:
+		return {}
+	return _generator.find_nearest_poi(world_x, world_z, max_cells, exclude_id)
+
+
+func resolve_world_collisions(local_xz: Vector2, player_radius: float) -> Vector2:
+	var world_xz := Vector2(local_xz.x + world_origin_offset.x, local_xz.y + world_origin_offset.z)
+	var center: Vector2i = _world_to_chunk(world_xz.x, world_xz.y)
+	var out_w: Vector2 = world_xz
 
 	for dz in range(-1, 2):
 		for dx in range(-1, 2):
@@ -297,18 +542,89 @@ func resolve_tree_collisions(pos_xz: Vector2, player_radius: float) -> Vector2:
 			var chunk: WorldChunk = _loaded_chunks[coord]
 			if not is_instance_valid(chunk):
 				continue
-			var cols: PackedVector3Array = chunk.tree_colliders
+			var cols: PackedVector3Array = chunk.static_colliders
 			for i in range(cols.size()):
 				var entry: Vector3 = cols[i]
-				var tree_xz := Vector2(entry.x, entry.y)
+				if entry.z <= 0.01:
+					continue
+				var col_xz := Vector2(entry.x, entry.y)
 				var min_dist: float = entry.z + player_radius
-				var diff: Vector2 = out_pos - tree_xz
+				var diff: Vector2 = out_w - col_xz
 				var dist_sq: float = diff.length_squared()
 				if dist_sq < min_dist * min_dist and dist_sq > 0.00001:
 					var dist: float = sqrt(dist_sq)
-					out_pos = tree_xz + (diff / dist) * min_dist
+					out_w = col_xz + (diff / dist) * min_dist
 
-	return out_pos
+	for pc in _player_colliders:
+		var cp: Vector2 = pc["world_xz"]
+		var min_dist: float = float(pc["radius"]) + player_radius
+		var diff: Vector2 = out_w - cp
+		var dist_sq: float = diff.length_squared()
+		if dist_sq < min_dist * min_dist and dist_sq > 0.00001:
+			out_w = cp + (diff / sqrt(dist_sq)) * min_dist
+
+	return Vector2(out_w.x - world_origin_offset.x, out_w.y - world_origin_offset.z)
+
+
+func register_player_collider(world_xz: Vector2, radius: float) -> void:
+	_player_colliders.append({ "world_xz": world_xz, "radius": radius })
+
+
+func register_player_bridge(world_pos: Vector3, rot_y: float, half_w: float, half_l: float) -> void:
+	_player_bridges.append({
+		"world_pos": world_pos,
+		"rot_y": rot_y,
+		"half_w": half_w,
+		"half_l": half_l,
+		"deck_y": world_pos.y + 0.14,
+	})
+
+
+func find_nearest_harvestable(local_pos: Vector3, max_dist: float = 3.6) -> Dictionary:
+	var wp: Vector3 = local_to_world(local_pos)
+	var center: Vector2i = _world_to_chunk(wp.x, wp.z)
+	var best: Dictionary = {}
+	var best_d_sq: float = max_dist * max_dist
+	var harv_done: Dictionary = _get_harvested_snapshot()
+
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var c := Vector2i(center.x + dx, center.y + dz)
+			if not _loaded_chunks.has(c):
+				continue
+			var chunk: WorldChunk = _loaded_chunks[c]
+			if not is_instance_valid(chunk):
+				continue
+			for rec in chunk.harvestables:
+				var hid: String = str(rec["id"])
+				if bool(harv_done.get(hid, false)):
+					continue
+				var rp: Vector3 = rec["world_pos"]
+				var ddx: float = rp.x - wp.x
+				var ddz: float = rp.z - wp.z
+				var d_sq: float = ddx * ddx + ddz * ddz
+				if d_sq < best_d_sq:
+					best_d_sq = d_sq
+					best = rec.duplicate()
+					best["coord"] = c
+	return best
+
+
+func harvest_item(coord: Vector2i, item_id: String) -> bool:
+	if not _loaded_chunks.has(coord):
+		return false
+	var chunk: WorldChunk = _loaded_chunks[coord]
+	if not is_instance_valid(chunk):
+		return false
+	return chunk.harvest_instance(item_id)
+
+
+func get_loaded_chunks_values() -> Array:
+	return _loaded_chunks.values()
+
+
+func get_generator() -> WorldGenerator:
+	return _generator
 
 
 func set_chunk_render_radius(radius: int) -> void:
@@ -317,8 +633,8 @@ func set_chunk_render_radius(radius: int) -> void:
 		return
 	chunk_render_radius = clamped
 	_update_fog_and_camera()
-	var focus: Vector3 = _get_focus_position()
-	_refresh_chunk_window(_world_to_chunk(focus.x, focus.z))
+	var focus_w: Vector3 = local_to_world(_get_focus_position_local())
+	_refresh_chunk_window(_world_to_chunk(focus_w.x, focus_w.z))
 
 
 func set_grass_density_scale(scale_value: float) -> void:
@@ -327,6 +643,23 @@ func set_grass_density_scale(scale_value: float) -> void:
 
 func set_grass_render_distance(distance_m: float) -> void:
 	max_grass_distance = clampf(distance_m, 18.0, 90.0)
+
+
+func set_shadows_enabled(enabled: bool) -> void:
+	_shadows_enabled = enabled
+
+
+func set_wind_multiplier(mult: float) -> void:
+	_wind_multiplier = clampf(mult, 0.3, 2.6)
+	var eff: float = clampf(_wind_strength * _wind_multiplier, 0.0, 0.9)
+	if grass_material != null:
+		grass_material.set_shader_parameter("wind_strength", eff)
+	if tree_material != null:
+		tree_material.set_shader_parameter("wind_strength", eff)
+
+
+func set_night_factor(night_t: float) -> void:
+	_night_factor = clampf(night_t, 0.0, 1.0)
 
 
 func apply_physics_settings(
@@ -343,13 +676,14 @@ func apply_physics_settings(
 	_interaction_strength = interaction_val
 	_step_accumulator = 0.0
 
+	var eff_wind: float = clampf(_wind_strength * _wind_multiplier, 0.0, 0.9)
 	if grass_material != null:
 		grass_material.set_shader_parameter("physics_mode", _physics_mode)
-		grass_material.set_shader_parameter("wind_strength", _wind_strength)
+		grass_material.set_shader_parameter("wind_strength", eff_wind)
 		grass_material.set_shader_parameter("wind_speed", _wind_speed)
 		grass_material.set_shader_parameter("interaction_strength", _interaction_strength)
 
 	if tree_material != null:
 		tree_material.set_shader_parameter("physics_mode", _physics_mode)
-		tree_material.set_shader_parameter("wind_strength", _wind_strength)
+		tree_material.set_shader_parameter("wind_strength", eff_wind)
 		tree_material.set_shader_parameter("wind_speed", _wind_speed)

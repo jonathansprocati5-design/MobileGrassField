@@ -2,14 +2,22 @@ class_name WorldMeshes
 extends RefCounted
 
 ## Constrói uma única vez as malhas low-poly compartilhadas por todos os chunks (GPU Instancing):
-## grama (3 triângulos), carvalho/acácia, pinheiro, cacto e pedra.
-## Todas preenchem ARRAY_COLOR com branco para que instance_color do MultiMesh defina a cor exata.
+## grama, 6 árvores (carvalho, pinheiro, cacto, acácia, palmeira, bétula/cerejeira), LOD de árvore,
+## pedra, flor, arbusto, cogumelo e vitória-régia.
 
 var grass_tuft_mesh: ArrayMesh
 var oak_tree_mesh: ArrayMesh
 var pine_tree_mesh: ArrayMesh
 var cactus_mesh: ArrayMesh
+var acacia_tree_mesh: ArrayMesh
+var palm_tree_mesh: ArrayMesh
+var birch_tree_mesh: ArrayMesh
+var tree_lod_mesh: ArrayMesh
 var rock_mesh: ArrayMesh
+var flower_mesh: ArrayMesh
+var bush_mesh: ArrayMesh
+var mushroom_mesh: ArrayMesh
+var lilypad_mesh: ArrayMesh
 
 
 func _init() -> void:
@@ -17,7 +25,15 @@ func _init() -> void:
 	oak_tree_mesh = _build_oak_tree_mesh()
 	pine_tree_mesh = _build_pine_tree_mesh()
 	cactus_mesh = _build_cactus_mesh()
+	acacia_tree_mesh = _build_acacia_tree_mesh()
+	palm_tree_mesh = _build_palm_tree_mesh()
+	birch_tree_mesh = _build_birch_tree_mesh()
+	tree_lod_mesh = _build_tree_lod_mesh()
 	rock_mesh = _build_rock_mesh()
+	flower_mesh = _build_flower_mesh()
+	bush_mesh = _build_bush_mesh()
+	mushroom_mesh = _build_mushroom_mesh()
+	lilypad_mesh = _build_lilypad_mesh()
 
 
 func _build_grass_tuft_mesh(width: float) -> ArrayMesh:
@@ -58,10 +74,7 @@ func _build_oak_tree_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# Tronco de 5 lados (UV.x = 0.0 identifica tronco no shader stylized_tree.gdshader).
 	_append_prism(st, Vector3(0.0, -0.25, 0.0), 0.34, 0.21, 3.05, 5, 0.0, 5.4)
-
-	# 3 clusters facetados de copa (UV.x = 1.0 identifica folhagem).
 	_append_icocluster(st, Vector3(0.0, 3.55, 0.0), Vector3(1.85, 1.38, 1.80), 6, 4, 1.0, 5.4)
 	_append_icocluster(st, Vector3(0.95, 3.20, 0.55), Vector3(1.15, 0.95, 1.15), 6, 3, 1.0, 5.4)
 	_append_icocluster(st, Vector3(-0.90, 3.15, -0.50), Vector3(1.20, 0.92, 1.10), 6, 3, 1.0, 5.4)
@@ -74,10 +87,7 @@ func _build_pine_tree_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# Tronco estreito de 5 lados (UV.x = 0.0).
 	_append_prism(st, Vector3(0.0, -0.25, 0.0), 0.28, 0.14, 2.25, 5, 0.0, 6.2)
-
-	# 3 cones empilhados para pinheiro (UV.x = 1.0).
 	_append_prism(st, Vector3(0.0, 1.55, 0.0), 1.95, 0.22, 2.25, 6, 1.0, 6.2)
 	_append_prism(st, Vector3(0.0, 2.95, 0.0), 1.48, 0.14, 2.00, 6, 1.0, 6.2)
 	_append_prism(st, Vector3(0.0, 4.20, 0.0), 0.98, 0.02, 1.85, 6, 1.0, 6.2)
@@ -90,20 +100,85 @@ func _build_cactus_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# Coluna principal (UV.x = 1.0 para usar COLOR.rgb direto).
 	_append_prism(st, Vector3(0.0, -0.15, 0.0), 0.28, 0.25, 2.85, 6, 1.0, 2.85)
 	_append_cap(st, Vector3(0.0, 2.70, 0.0), 0.25, 6, 1.0, 2.85)
-
-	# Braço esquerdo (base horizontal + coluna vertical).
 	_append_prism_rotated(st, Vector3(-0.20, 1.45, 0.0), Vector3(0.0, 0.0, PI * 0.5), 0.17, 0.17, 0.52, 5, 1.0, 2.85)
 	_append_prism(st, Vector3(-0.72, 1.38, 0.0), 0.17, 0.16, 0.95, 5, 1.0, 2.85)
 	_append_cap(st, Vector3(-0.72, 2.33, 0.0), 0.16, 5, 1.0, 2.85)
-
-	# Braço direito (um pouco mais alto).
 	_append_prism_rotated(st, Vector3(0.20, 1.75, 0.0), Vector3(0.0, 0.0, -PI * 0.5), 0.16, 0.16, 0.48, 5, 1.0, 2.85)
 	_append_prism(st, Vector3(0.68, 1.68, 0.0), 0.16, 0.15, 0.80, 5, 1.0, 2.85)
 	_append_cap(st, Vector3(0.68, 2.48, 0.0), 0.15, 5, 1.0, 2.85)
 
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_acacia_tree_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# Tronco principal inclinado + galho lateral característico da savana.
+	_append_prism_rotated(st, Vector3(0.0, -0.25, 0.0), Vector3(0.08, 0.0, -0.14), 0.30, 0.18, 3.65, 5, 0.0, 4.9)
+	_append_prism_rotated(st, Vector3(0.25, 2.35, 0.12), Vector3(-0.12, 0.0, 0.45), 0.14, 0.09, 1.65, 5, 0.0, 4.9)
+	# Duas copas planas e largas.
+	_append_icocluster(st, Vector3(-0.20, 3.95, 0.0), Vector3(2.85, 0.62, 2.35), 7, 3, 1.0, 4.9)
+	_append_icocluster(st, Vector3(1.15, 3.45, 0.35), Vector3(1.75, 0.48, 1.55), 6, 3, 1.0, 4.9)
+
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_palm_tree_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# Tronco curvo em 4 segmentos.
+	_append_prism_rotated(st, Vector3(0.0, -0.20, 0.0), Vector3(0.05, 0.0, 0.06), 0.25, 0.21, 1.4, 5, 0.0, 5.6)
+	_append_prism_rotated(st, Vector3(-0.08, 1.15, 0.06), Vector3(0.07, 0.0, 0.10), 0.21, 0.18, 1.45, 5, 0.0, 5.6)
+	_append_prism_rotated(st, Vector3(-0.22, 2.52, 0.16), Vector3(0.08, 0.0, 0.14), 0.18, 0.15, 1.45, 5, 0.0, 5.6)
+	_append_prism_rotated(st, Vector3(-0.42, 3.88, 0.28), Vector3(0.06, 0.0, 0.10), 0.15, 0.12, 1.25, 5, 0.0, 5.6)
+
+	var top := Vector3(-0.54, 5.05, 0.35)
+	var white := Color(1.0, 1.0, 1.0, 1.0)
+	for i in range(6):
+		var ang: float = float(i) * (TAU / 6.0) + 0.2
+		var dir := Vector3(cos(ang), 0.0, sin(ang))
+		var side := Vector3(-dir.z, 0.0, dir.x)
+		var p_base: Vector3 = top
+		var p_mid: Vector3 = top + dir * 1.45 + Vector3(0.0, 0.36, 0.0)
+		var p_tip: Vector3 = top + dir * 2.55 + Vector3(0.0, -0.68, 0.0)
+		var ml: Vector3 = p_mid - side * 0.42
+		var mr: Vector3 = p_mid + side * 0.42
+
+		_emit_tri(st, p_base, ml, mr, Vector2(1.0, 0.85), Vector2(1.0, 0.94), Vector2(1.0, 0.94), white)
+		_emit_tri(st, ml, p_tip, mr, Vector2(1.0, 0.94), Vector2(1.0, 1.0), Vector2(1.0, 0.94), white)
+		# Face inferior para que folhas pareçam cheias vistas de baixo
+		_emit_tri(st, p_base, mr, ml, Vector2(1.0, 0.85), Vector2(1.0, 0.94), Vector2(1.0, 0.94), white)
+		_emit_tri(st, mr, p_tip, ml, Vector2(1.0, 0.94), Vector2(1.0, 1.0), Vector2(1.0, 0.94), white)
+
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_birch_tree_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	_append_prism(st, Vector3(0.0, -0.25, 0.0), 0.24, 0.14, 4.15, 5, 0.0, 5.9)
+	_append_icocluster(st, Vector3(0.0, 4.15, 0.0), Vector3(1.55, 1.25, 1.55), 6, 4, 1.0, 5.9)
+	_append_icocluster(st, Vector3(0.75, 3.65, -0.45), Vector3(1.05, 0.92, 1.05), 6, 3, 1.0, 5.9)
+	_append_icocluster(st, Vector3(-0.72, 4.70, 0.35), Vector3(0.95, 0.88, 0.95), 6, 3, 1.0, 5.9)
+
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_tree_lod_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Tronco + copa piramidal ultra-leve (~16 triângulos no total) para árvores distantes.
+	_append_prism(st, Vector3(0.0, -0.2, 0.0), 0.28, 0.20, 2.2, 4, 0.0, 5.5)
+	_append_prism(st, Vector3(0.0, 1.8, 0.0), 1.85, 0.12, 3.6, 4, 1.0, 5.5)
 	st.generate_normals()
 	return st.commit()
 
@@ -137,6 +212,60 @@ func _build_rock_mesh() -> ArrayMesh:
 	flat_st.create_from(mesh, 0)
 	flat_st.generate_normals()
 	return flat_st.commit()
+
+
+func _build_flower_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var white := Color(1.0, 1.0, 1.0, 1.0)
+	# Caule (UV.x = 0 usa INSTANCE_CUSTOM.rgb verde no stylized_tree.gdshader).
+	_append_prism(st, Vector3(0.0, 0.0, 0.0), 0.025, 0.018, 0.42, 4, 0.0, 0.55)
+	# 4 pétalas (UV.x = 1 usa COLOR.rgb colorido).
+	var head := Vector3(0.0, 0.42, 0.0)
+	for i in range(4):
+		var ang: float = float(i) * PI * 0.5
+		var dir := Vector3(cos(ang), 0.0, sin(ang))
+		var side := Vector3(-dir.z, 0.0, dir.x)
+		var p1: Vector3 = head + dir * 0.16 + side * 0.075 + Vector3(0.0, 0.04, 0.0)
+		var p2: Vector3 = head + dir * 0.16 - side * 0.075 + Vector3(0.0, 0.04, 0.0)
+		_emit_tri(st, head, p1, p2, Vector2(1.0, 0.8), Vector2(1.0, 1.0), Vector2(1.0, 1.0), white)
+		_emit_tri(st, head, p2, p1, Vector2(1.0, 0.8), Vector2(1.0, 1.0), Vector2(1.0, 1.0), white)
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_bush_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_icocluster(st, Vector3(0.0, 0.34, 0.0), Vector3(0.56, 0.42, 0.52), 5, 3, 1.0, 0.9)
+	_append_icocluster(st, Vector3(0.32, 0.25, 0.18), Vector3(0.36, 0.30, 0.34), 5, 3, 1.0, 0.9)
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_mushroom_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_prism(st, Vector3(0.0, 0.0, 0.0), 0.06, 0.045, 0.22, 5, 0.0, 0.42)
+	_append_prism(st, Vector3(0.0, 0.20, 0.0), 0.20, 0.03, 0.16, 6, 1.0, 0.42)
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_lilypad_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var white := Color(1.0, 1.0, 1.0, 1.0)
+	var center := Vector3(0.0, 0.04, 0.0)
+	const SEG := 6
+	for i in range(SEG):
+		var a0: float = (float(i) / float(SEG + 1)) * TAU
+		var a1: float = (float(i + 1) / float(SEG + 1)) * TAU
+		var p0 := Vector3(cos(a0) * 0.48, 0.04, sin(a0) * 0.48)
+		var p1 := Vector3(cos(a1) * 0.48, 0.04, sin(a1) * 0.48)
+		_emit_tri(st, center, p1, p0, Vector2(1.0, 0.5), Vector2(1.0, 0.8), Vector2(1.0, 0.8), white)
+	st.generate_normals()
+	return st.commit()
 
 
 func _append_prism(
@@ -180,11 +309,9 @@ func _append_prism_rotated(
 		var u2: float = clampf(p2.y / max_height, 0.0, 1.0)
 		var u3: float = clampf(p3.y / max_height, 0.0, 1.0)
 
-		# Lateral (sentido anti-horário visto de fora para normais apontando para fora).
 		_emit_tri(st, p0, p2, p1, Vector2(uv_part, u0), Vector2(uv_part, u2), Vector2(uv_part, u1), white)
 		_emit_tri(st, p0, p3, p2, Vector2(uv_part, u0), Vector2(uv_part, u3), Vector2(uv_part, u2), white)
 
-		# Base inferior para evitar buracos vistos de baixo nos cones do pinheiro.
 		if r_bottom > 0.25:
 			var center_b: Vector3 = xform * Vector3.ZERO
 			var uc: float = clampf(center_b.y / max_height, 0.0, 1.0)

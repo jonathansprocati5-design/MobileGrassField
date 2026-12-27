@@ -2,6 +2,7 @@ class_name SunRaysController
 extends ColorRect
 
 ## Atualiza a posição projetada do sol na tela e permite configurar os raios de sol em tempo real.
+## Sincroniza suavemente com o ciclo dia/noite.
 
 @export var camera: Camera3D
 @export var sun_light: DirectionalLight3D
@@ -13,6 +14,9 @@ var ray_spread: float = 0.78
 var ray_density: float = 1.0
 var ray_color: Color = Color(1.0, 0.84, 0.48)
 
+var _day_factor: float = 1.0
+var _dynamic_tint: Color = Color(1.0, 0.84, 0.48)
+var _use_dynamic_tint: bool = false
 var _shader_mat: ShaderMaterial
 
 
@@ -27,12 +31,21 @@ func _ready() -> void:
 	_push_parameters()
 
 
+func set_day_factor(factor: float, tint_override: Color, use_dynamic_tint: bool) -> void:
+	_day_factor = clampf(factor, 0.0, 1.0)
+	_dynamic_tint = tint_override
+	_use_dynamic_tint = use_dynamic_tint
+	if _shader_mat != null:
+		var final_col: Color = ray_color.lerp(_dynamic_tint, 0.45) if _use_dynamic_tint else ray_color
+		_shader_mat.set_shader_parameter("ray_color", Vector3(final_col.r, final_col.g, final_col.b))
+		_shader_mat.set_shader_parameter("ray_intensity", ray_intensity * _day_factor)
+
+
 func _process(_delta: float) -> void:
-	if not rays_enabled or camera == null or sun_light == null or _shader_mat == null:
+	if not rays_enabled or _day_factor <= 0.02 or camera == null or sun_light == null or _shader_mat == null:
 		visible = false
 		return
 
-	# Em Godot, DirectionalLight3D ilumina em -Z, logo +Z aponta na direção do sol no céu.
 	var sun_dir: Vector3 = sun_light.global_transform.basis.z.normalized()
 	var cam_forward: Vector3 = -camera.global_transform.basis.z.normalized()
 	var facing: float = cam_forward.dot(sun_dir)
@@ -50,11 +63,10 @@ func _process(_delta: float) -> void:
 	var screen_px: Vector2 = camera.unproject_position(sun_world_point)
 	var sun_uv: Vector2 = screen_px / viewport_size
 
-	# Suaviza a saída quando o sol sai muito da tela ou o jogador vira de costas.
 	var angle_fade: float = smoothstep(0.05, 0.42, facing)
 	var edge_dist: float = maxf(absf(sun_uv.x - 0.5), absf(sun_uv.y - 0.5))
 	var edge_fade: float = 1.0 - smoothstep(0.68, 1.35, edge_dist)
-	var visibility_factor: float = angle_fade * edge_fade
+	var visibility_factor: float = angle_fade * edge_fade * _day_factor
 
 	visible = visibility_factor > 0.005
 	if visible:
@@ -82,9 +94,10 @@ func apply_ray_settings(
 func _push_parameters() -> void:
 	if _shader_mat == null:
 		return
-	_shader_mat.set_shader_parameter("ray_intensity", ray_intensity)
+	_shader_mat.set_shader_parameter("ray_intensity", ray_intensity * _day_factor)
 	_shader_mat.set_shader_parameter("ray_length", ray_length)
 	_shader_mat.set_shader_parameter("ray_spread", ray_spread)
 	_shader_mat.set_shader_parameter("ray_density", ray_density)
-	_shader_mat.set_shader_parameter("ray_color", Vector3(ray_color.r, ray_color.g, ray_color.b))
+	var final_col: Color = ray_color.lerp(_dynamic_tint, 0.45) if _use_dynamic_tint else ray_color
+	_shader_mat.set_shader_parameter("ray_color", Vector3(final_col.r, final_col.g, final_col.b))
 	visible = rays_enabled

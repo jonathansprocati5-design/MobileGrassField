@@ -2,7 +2,7 @@ class_name FloatingJoystick
 extends Control
 
 ## Controle flutuante multitouch para mobile.
-## Surge exatamente no ponto de toque dentro desta área, acompanha o dedo se passar do raio e some ao soltar.
+## Suporta tamanho, opacidade configuráveis e modo canhoto (lado direito/esquerdo).
 
 signal interacted
 
@@ -32,6 +32,32 @@ func set_input_enabled(enabled: bool) -> void:
 	_input_enabled = enabled
 	if not _input_enabled and _is_pressed:
 		_end_press()
+
+
+func set_joystick_size(radius: float) -> void:
+	max_radius = clampf(radius, 52.0, 130.0)
+	knob_radius = clampf(max_radius * 0.41, 22.0, 52.0)
+	queue_redraw()
+
+
+func set_joystick_alpha(alpha_val: float) -> void:
+	active_alpha = clampf(alpha_val, 0.25, 1.0)
+	queue_redraw()
+
+
+func set_left_handed(left_handed: bool) -> void:
+	if left_handed:
+		anchor_left = 0.45
+		anchor_right = 1.0
+	else:
+		anchor_left = 0.0
+		anchor_right = 0.55
+	offset_left = 0.0
+	offset_right = 0.0
+	anchor_top = 0.0
+	anchor_bottom = 1.0
+	offset_top = 0.0
+	offset_bottom = 0.0
 
 
 func _process(delta: float) -> void:
@@ -135,7 +161,6 @@ func get_move_vector() -> Vector2:
 	if not _input_enabled:
 		return Vector2.ZERO
 
-	# Converte Y da tela (positivo para baixo) para Y de movimento (positivo para frente).
 	if _touch_input.length_squared() > 0.0001:
 		return Vector2(_touch_input.x, -_touch_input.y)
 
