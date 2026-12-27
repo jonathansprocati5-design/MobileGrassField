@@ -30,10 +30,10 @@ var _fps_timer: float = 0.0
 # Estado atual das configurações
 var _render_scale: float = 1.0
 var _max_fps_index: int = 1 # 0=30, 1=60, 2=Ilimitado
-var _msaa_index: int = 1    # 0=Off, 1=2x, 2=4x
+var _msaa_index: int = 0    # 0=Off, 1=2x, 2=4x
 var _shadows_enabled: bool = true
 var _grass_density: float = 1.0
-var _grass_distance: float = 48.0
+var _grass_distance: float = 44.0
 
 var _grass_physics_mode: int = 2     # 0=Estática, 1=Leve, 2=Completa
 var _grass_physics_hz_index: int = 0 # 0=Fluida, 1=60Hz, 2=30Hz, 3=15Hz
@@ -42,9 +42,9 @@ var _wind_speed: float = 1.9
 var _interaction_strength: float = 0.80
 
 var _rays_enabled: bool = true
-var _rays_intensity: float = 0.85
-var _rays_length: float = 0.85
-var _rays_spread: float = 0.95
+var _rays_intensity: float = 0.55
+var _rays_length: float = 0.72
+var _rays_spread: float = 0.78
 var _rays_density: float = 1.0
 var _rays_color_index: int = 0
 
@@ -88,7 +88,12 @@ func _process(delta: float) -> void:
 		_fps_timer = 0.0
 		var fps: int = Engine.get_frames_per_second()
 		var scale_pct: int = int(round(_render_scale * 100.0))
-		_fps_badge.text = "%d FPS  •  3D %d%%" % [fps, scale_pct]
+		if grass_spawner != null and grass_spawner.total_chunk_count > 0:
+			_fps_badge.text = "%d FPS  •  3D %d%%  •  Vis %d/%d" % [
+				fps, scale_pct, grass_spawner.visible_chunk_count, grass_spawner.total_chunk_count
+			]
+		else:
+			_fps_badge.text = "%d FPS  •  3D %d%%" % [fps, scale_pct]
 
 
 func _build_hud_overlay() -> void:
@@ -420,10 +425,10 @@ func _apply_sun_rays() -> void:
 func _reset_defaults() -> void:
 	_render_scale = 1.0
 	_max_fps_index = 1
-	_msaa_index = 1
+	_msaa_index = 0
 	_shadows_enabled = true
 	_grass_density = 1.0
-	_grass_distance = 48.0
+	_grass_distance = 44.0
 
 	_grass_physics_mode = 2
 	_grass_physics_hz_index = 0
@@ -432,9 +437,9 @@ func _reset_defaults() -> void:
 	_interaction_strength = 0.80
 
 	_rays_enabled = true
-	_rays_intensity = 0.85
-	_rays_length = 0.85
-	_rays_spread = 0.95
+	_rays_intensity = 0.55
+	_rays_length = 0.72
+	_rays_spread = 0.78
 	_rays_density = 1.0
 	_rays_color_index = 0
 

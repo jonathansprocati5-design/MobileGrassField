@@ -1,15 +1,18 @@
 class_name PlainTerrain
 extends Node3D
 
-## Gera a malha da planície com relevo suave nas bordas, depressão orgânica para o lago
-## e algumas pedras low-poly na margem (também ajudam a recortar os raios de sol no cenário).
+## Terreno da planície dividido em chunks (4x4) para frustum culling eficiente:
+## o que está atrás da câmera não é renderizado.
+## O lago fica centralizado em (0, 0) e aparece por completo com margem natural de areia.
 
 const FIELD_SIZE: float = 104.0
-const GRID_RESOLUTION: int = 84
-const LAKE_CENTER := Vector2(12.0, -18.0)
+const TERRAIN_CHUNKS_PER_AXIS: int = 4
+const CELLS_PER_CHUNK: int = 18
+
+const LAKE_CENTER := Vector2(0.0, 0.0)
 const LAKE_RADIUS_X: float = 12.5
-const LAKE_RADIUS_Z: float = 9.5
-const WATER_LEVEL: float = -0.22
+const LAKE_RADIUS_Z: float = 10.5
+const WATER_LEVEL: float = -0.25
 
 @export var plain_material: ShaderMaterial
 @export var water_material: ShaderMaterial
@@ -19,37 +22,41 @@ static func get_lake_signed_distance(x: float, z: float) -> float:
 	var dx: float = x - LAKE_CENTER.x
 	var dz: float = z - LAKE_CENTER.y
 	var angle: float = atan2(dz, dx)
-	# Deformação orgânica suave para a margem do lago não parecer um círculo artificial.
-	var organic: float = 1.0 + 0.14 * sin(angle * 2.0 + 0.5) + 0.08 * cos(angle * 3.0 - 0.9) + 0.05 * sin(angle * 5.0 + 1.4)
+	# Contorno orgânico suave mantendo o lago totalmente centralizado e visível.
+	var organic: float = 1.0 + 0.10 * sin(angle * 2.0 + 0.4) + 0.06 * cos(angle * 3.0 - 0.8) + 0.04 * sin(angle * 5.0 + 1.2)
 	var nx: float = dx / (LAKE_RADIUS_X * organic)
 	var nz: float = dz / (LAKE_RADIUS_Z * organic)
 	return sqrt(nx * nx + nz * nz) - 1.0
 
 
 static func get_height_at(x: float, z: float) -> float:
-	# Planície levemente ondulada no centro e colinas suaves perto do horizonte para recortar luz e raios de sol.
-	var gentle_roll: float = sin(x * 0.075) * cos(z * 0.068) * 0.38 + sin((x + z) * 0.042) * 0.25
-
 	var dist_from_center: float = Vector2(x, z).length()
-	var rim_factor: float = clampf((dist_from_center - 30.0) / 22.0, 0.0, 1.0)
+
+	# Área plana suave ao redor do lago; colinas só aparecem longe nas bordas (> 30m)
+	# para nunca cortar nem esconder nenhuma parte do lago.
+	var gentle_roll: float = sin(x * 0.07) * cos(z * 0.065) * 0.22
+	var lake_flat_mask: float = clampf((dist_from_center - 15.0) / 10.0, 0.0, 1.0)
+	var base_height: float = 0.22 + gentle_roll * lake_flat_mask
+
+	var rim_factor: float = clampf((dist_from_center - 31.0) / 20.0, 0.0, 1.0)
 	rim_factor = rim_factor * rim_factor * (3.0 - 2.0 * rim_factor)
-	var rim_hills: float = rim_factor * (3.2 + 1.8 * sin(atan2(z, x) * 4.0 + 0.7) + 1.1 * cos(atan2(z, x) * 7.0 - 0.4))
+	var rim_hills: float = rim_factor * (3.0 + 1.4 * sin(atan2(z, x) * 4.0 + 0.6) + 0.8 * cos(atan2(z, x) * 6.0 - 0.5))
+	base_height += rim_hills
 
-	var base_height: float = gentle_roll + rim_hills
-
-	# Bacia do lago: escava suavemente abaixo do nível da água.
+	# Bacia completa do lago: desce suavemente da margem (sdf=0.22) até o fundo (-1.9m).
 	var lake_sdf: float = get_lake_signed_distance(x, z)
-	if lake_sdf < 0.35:
-		var t: float = clampf((0.35 - lake_sdf) / 1.35, 0.0, 1.0)
-		var smooth_t: float = t * t * (3.0 - 2.0 * t)
-		var lake_bed: float = lerpf(0.05, -1.75, clampf((-lake_sdf) / 0.85, 0.0, 1.0))
-		base_height = lerpf(base_height, lake_bed, smooth_t)
+	if lake_sdf < 0.28:
+		var shore_t: float = clampf((0.28 - lake_sdf) / 0.68, 0.0, 1.0)
+		shore_t = shore_t * shore_t * (3.0 - 2.0 * shore_t)
+		var deep_t: float = clampf((-lake_sdf) / 0.75, 0.0, 1.0)
+		var bed_y: float = lerpf(-0.35, -1.90, deep_t)
+		base_height = lerpf(base_height, bed_y, shore_t)
 
 	return base_height
 
 
 static func get_normal_at(x: float, z: float) -> Vector3:
-	const EPS: float = 0.35
+	const EPS: float = 0.4
 	var h_l: float = get_height_at(x - EPS, z)
 	var h_r: float = get_height_at(x + EPS, z)
 	var h_d: float = get_height_at(x, z - EPS)
@@ -58,77 +65,77 @@ static func get_normal_at(x: float, z: float) -> Vector3:
 
 
 func _ready() -> void:
-	_build_ground_mesh()
+	_build_ground_chunks()
 	_build_water_mesh()
 	_build_shore_rocks()
 
 
-func _build_ground_mesh() -> void:
+func _build_ground_chunks() -> void:
 	if plain_material == null:
 		var shader := load("res://shaders/stylized_plain.gdshader") as Shader
 		plain_material = ShaderMaterial.new()
 		plain_material.shader = shader
 
 	var half: float = FIELD_SIZE * 0.5
-	var step: float = FIELD_SIZE / float(GRID_RESOLUTION)
-	var verts_per_side: int = GRID_RESOLUTION + 1
+	var chunk_world_size: float = FIELD_SIZE / float(TERRAIN_CHUNKS_PER_AXIS)
+	var step: float = chunk_world_size / float(CELLS_PER_CHUNK)
+	var verts_side: int = CELLS_PER_CHUNK + 1
 
-	var vertices := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var indices := PackedInt32Array()
+	for cz in range(TERRAIN_CHUNKS_PER_AXIS):
+		for cx in range(TERRAIN_CHUNKS_PER_AXIS):
+			var start_x: float = -half + float(cx) * chunk_world_size
+			var start_z: float = -half + float(cz) * chunk_world_size
 
-	vertices.resize(verts_per_side * verts_per_side)
-	normals.resize(verts_per_side * verts_per_side)
-	uvs.resize(verts_per_side * verts_per_side)
+			var vertices := PackedVector3Array()
+			var normals := PackedVector3Array()
+			var indices := PackedInt32Array()
 
-	var idx: int = 0
-	for gz in range(verts_per_side):
-		var wz: float = -half + float(gz) * step
-		var v_coord: float = float(gz) / float(GRID_RESOLUTION)
-		for gx in range(verts_per_side):
-			var wx: float = -half + float(gx) * step
-			var u_coord: float = float(gx) / float(GRID_RESOLUTION)
-			var wy: float = get_height_at(wx, wz)
+			vertices.resize(verts_side * verts_side)
+			normals.resize(verts_side * verts_side)
 
-			vertices[idx] = Vector3(wx, wy, wz)
-			normals[idx] = get_normal_at(wx, wz)
-			uvs[idx] = Vector2(u_coord, v_coord)
-			idx += 1
+			var idx: int = 0
+			for gz in range(verts_side):
+				var wz: float = start_z + float(gz) * step
+				for gx in range(verts_side):
+					var wx: float = start_x + float(gx) * step
+					var wy: float = get_height_at(wx, wz)
+					vertices[idx] = Vector3(wx - start_x, wy, wz - start_z)
+					normals[idx] = get_normal_at(wx, wz)
+					idx += 1
 
-	indices.resize(GRID_RESOLUTION * GRID_RESOLUTION * 6)
-	var t_idx: int = 0
-	for gz in range(GRID_RESOLUTION):
-		for gx in range(GRID_RESOLUTION):
-			var i0: int = gz * verts_per_side + gx
-			var i1: int = i0 + 1
-			var i2: int = i0 + verts_per_side
-			var i3: int = i2 + 1
+			indices.resize(CELLS_PER_CHUNK * CELLS_PER_CHUNK * 6)
+			var t_idx: int = 0
+			for gz in range(CELLS_PER_CHUNK):
+				for gx in range(CELLS_PER_CHUNK):
+					var i0: int = gz * verts_side + gx
+					var i1: int = i0 + 1
+					var i2: int = i0 + verts_side
+					var i3: int = i2 + 1
 
-			indices[t_idx + 0] = i0
-			indices[t_idx + 1] = i1
-			indices[t_idx + 2] = i2
-			indices[t_idx + 3] = i1
-			indices[t_idx + 4] = i3
-			indices[t_idx + 5] = i2
-			t_idx += 6
+					indices[t_idx + 0] = i0
+					indices[t_idx + 1] = i1
+					indices[t_idx + 2] = i2
+					indices[t_idx + 3] = i1
+					indices[t_idx + 4] = i3
+					indices[t_idx + 5] = i2
+					t_idx += 6
 
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_INDEX] = indices
+			var arrays := []
+			arrays.resize(Mesh.ARRAY_MAX)
+			arrays[Mesh.ARRAY_VERTEX] = vertices
+			arrays[Mesh.ARRAY_NORMAL] = normals
+			arrays[Mesh.ARRAY_INDEX] = indices
 
-	var ground_mesh := ArrayMesh.new()
-	ground_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			var chunk_mesh := ArrayMesh.new()
+			chunk_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 
-	var ground_node := MeshInstance3D.new()
-	ground_node.name = "GroundSurface"
-	ground_node.mesh = ground_mesh
-	ground_node.material_override = plain_material
-	ground_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	add_child(ground_node)
+			var chunk_node := MeshInstance3D.new()
+			chunk_node.name = "GroundChunk_%d_%d" % [cx, cz]
+			chunk_node.position = Vector3(start_x, 0.0, start_z)
+			chunk_node.mesh = chunk_mesh
+			chunk_node.material_override = plain_material
+			chunk_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(chunk_node)
 
 
 func _build_water_mesh() -> void:
@@ -140,10 +147,11 @@ func _build_water_mesh() -> void:
 	water_material.set_shader_parameter("lake_center", LAKE_CENTER)
 	water_material.set_shader_parameter("lake_radii", Vector2(LAKE_RADIUS_X, LAKE_RADIUS_Z))
 
+	# Disco oval exato cobrindo toda a bacia do lago com folga limpa para se encaixar sob a margem.
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(LAKE_RADIUS_X * 2.8, LAKE_RADIUS_Z * 2.8)
-	plane.subdivide_width = 24
-	plane.subdivide_depth = 24
+	plane.size = Vector2(LAKE_RADIUS_X * 2.55, LAKE_RADIUS_Z * 2.55)
+	plane.subdivide_width = 16
+	plane.subdivide_depth = 16
 
 	var water_node := MeshInstance3D.new()
 	water_node.name = "LakeWater"
@@ -155,19 +163,18 @@ func _build_water_mesh() -> void:
 
 
 func _build_shore_rocks() -> void:
-	# Algumas pedras estilizadas low-poly na margem do lago para dar escala e recortar raios de sol.
 	var rock_mat := StandardMaterial3D.new()
-	rock_mat.albedo_color = Color(0.45, 0.46, 0.44)
-	rock_mat.roughness = 0.92
+	rock_mat.albedo_color = Color(0.46, 0.47, 0.44)
+	rock_mat.roughness = 0.94
 	rock_mat.metallic = 0.0
 
+	# Pedras distribuídas na margem do lago centralizado (0, 0), criando silhuetas bonitas para os raios de sol.
 	var rock_placements := [
-		{ "pos": Vector2(21.5, -24.5), "scale": Vector3(2.4, 1.5, 2.0), "rot": 0.4 },
-		{ "pos": Vector2(23.8, -22.2), "scale": Vector3(1.4, 1.0, 1.2), "rot": 1.3 },
-		{ "pos": Vector2(4.2, -25.8), "scale": Vector3(2.8, 1.9, 2.1), "rot": 2.1 },
-		{ "pos": Vector2(1.8, -14.2), "scale": Vector3(1.6, 0.9, 1.4), "rot": 0.9 },
-		{ "pos": Vector2(22.2, -11.5), "scale": Vector3(1.9, 1.1, 1.5), "rot": 2.8 },
-		{ "pos": Vector2(-14.0, -28.0), "scale": Vector3(3.4, 2.6, 2.8), "rot": 0.7 },
+		{ "pos": Vector2(-11.5, -8.5), "scale": Vector3(2.3, 1.5, 1.9), "rot": 0.5 },
+		{ "pos": Vector2(-13.2, -6.4), "scale": Vector3(1.3, 0.9, 1.2), "rot": 1.6 },
+		{ "pos": Vector2(10.8, -9.2), "scale": Vector3(2.6, 1.8, 2.0), "rot": 2.2 },
+		{ "pos": Vector2(13.4, 3.8), "scale": Vector3(1.8, 1.0, 1.5), "rot": 0.9 },
+		{ "pos": Vector2(-12.6, 6.2), "scale": Vector3(1.7, 1.0, 1.4), "rot": 2.7 },
 	]
 
 	var rock_mesh := _create_lowpoly_rock_mesh()
@@ -180,7 +187,7 @@ func _build_shore_rocks() -> void:
 		rock.name = "ShoreRock_%d" % i
 		rock.mesh = rock_mesh
 		rock.material_override = rock_mat
-		rock.position = Vector3(p2.x, h + 0.15, p2.y)
+		rock.position = Vector3(p2.x, h + 0.1, p2.y)
 		rock.rotation = Vector3(0.0, cfg["rot"], 0.0)
 		rock.scale = cfg["scale"]
 		rock.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -191,8 +198,8 @@ func _create_lowpoly_rock_mesh() -> ArrayMesh:
 	var sphere := SphereMesh.new()
 	sphere.radius = 0.85
 	sphere.height = 1.4
-	sphere.radial_segments = 8
-	sphere.rings = 5
+	sphere.radial_segments = 7
+	sphere.rings = 4
 
 	var st := SurfaceTool.new()
 	st.create_from(sphere, 0)
@@ -202,7 +209,7 @@ func _create_lowpoly_rock_mesh() -> ArrayMesh:
 
 	for i in range(mdt.get_vertex_count()):
 		var v: Vector3 = mdt.get_vertex(i)
-		var n: float = sin(v.x * 3.7 + 0.5) * cos(v.z * 4.1 - 0.3) * 0.18 + sin(v.y * 5.2) * 0.10
+		var n: float = sin(v.x * 3.7 + 0.5) * cos(v.z * 4.1 - 0.3) * 0.16 + sin(v.y * 5.2) * 0.09
 		v *= (1.0 + n)
 		if v.y < 0.0:
 			v.y *= 0.55

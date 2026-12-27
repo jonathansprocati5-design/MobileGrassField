@@ -1,67 +1,62 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back;
+render_mode blend_mix, depth_draw_opaque, cull_back, unshaded;
 
-uniform vec2 lake_center = vec2(12.0, -18.0);
-uniform vec2 lake_radii = vec2(12.5, 9.5);
-uniform vec3 shallow_color : source_color = vec3(0.20, 0.66, 0.68);
-uniform vec3 deep_color : source_color = vec3(0.06, 0.26, 0.44);
-uniform vec3 foam_color : source_color = vec3(0.88, 0.95, 0.97);
-uniform vec3 sky_reflect_color : source_color = vec3(0.62, 0.80, 0.95);
-uniform float wave_speed : hint_range(0.0, 3.0) = 0.95;
-uniform float wave_height : hint_range(0.0, 0.15) = 0.035;
+uniform vec2 lake_center = vec2(0.0, 0.0);
+uniform vec2 lake_radii = vec2(12.5, 10.5);
+uniform vec3 shallow_color : source_color = vec3(0.18, 0.68, 0.74);
+uniform vec3 deep_color : source_color = vec3(0.06, 0.30, 0.54);
+uniform vec3 foam_color : source_color = vec3(0.92, 0.97, 0.99);
+uniform vec3 sky_reflect_color : source_color = vec3(0.55, 0.78, 0.96);
+uniform vec3 sun_glint_color : source_color = vec3(1.0, 0.92, 0.72);
+uniform vec3 sun_direction = vec3(0.24, 0.37, -0.90);
+uniform float wave_speed : hint_range(0.0, 3.0) = 1.0;
 
 varying vec3 v_world_pos;
+varying float v_sdf;
 
-float lake_sdf(vec2 pos_xz) {
+float calc_lake_sdf(vec2 pos_xz) {
 	vec2 d = pos_xz - lake_center;
 	float angle = atan(d.y, d.x);
-	float organic = 1.0 + 0.14 * sin(angle * 2.0 + 0.5) + 0.08 * cos(angle * 3.0 - 0.9) + 0.05 * sin(angle * 5.0 + 1.4);
-	vec2 n = d / (lake_radii * organic);
-	return length(n) - 1.0;
-}
-
-float ripple_pattern(vec2 p, float t) {
-	float r1 = sin(p.x * 2.1 + t * 1.4 + cos(p.y * 1.7 - t * 1.1));
-	float r2 = cos(p.y * 2.9 - t * 1.6 + sin(p.x * 2.3 + t * 0.9));
-	return (r1 + r2) * 0.5;
+	float organic = 1.0 + 0.10 * sin(angle * 2.0 + 0.4) + 0.06 * cos(angle * 3.0 - 0.8) + 0.04 * sin(angle * 5.0 + 1.2);
+	return length(d / (lake_radii * organic)) - 1.0;
 }
 
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	float w = sin(wp.x * 1.1 + TIME * wave_speed) * cos(wp.z * 1.3 - TIME * wave_speed * 0.8);
-	VERTEX.y += w * wave_height;
-	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float w = sin(wp.x * 0.9 + TIME * wave_speed) * cos(wp.z * 1.1 - TIME * wave_speed * 0.75);
+	VERTEX.y += w * 0.028;
+	wp.y += w * 0.028;
+	v_world_pos = wp;
+	v_sdf = calc_lake_sdf(wp.xz);
 }
 
 void fragment() {
-	float sdf = lake_sdf(v_world_pos.xz);
-	float depth_factor = clamp(-sdf * 1.85, 0.0, 1.0);
+	float depth_factor = clamp(-v_sdf * 1.9, 0.0, 1.0);
 
-	// Ondulações sutis na normal para brilho solar e reflexo do céu na superfície.
+	// Ondulação super leve (apenas 2 senos) para brilho solar e reflexo do céu na água.
 	float t = TIME * wave_speed;
-	float r_c = ripple_pattern(v_world_pos.xz * 0.9, t);
-	float r_x = ripple_pattern((v_world_pos.xz + vec2(0.18, 0.0)) * 0.9, t);
-	float r_z = ripple_pattern((v_world_pos.xz + vec2(0.0, 0.18)) * 0.9, t);
-	vec3 wave_n = normalize(vec3((r_c - r_x) * 0.35, 1.0, (r_c - r_z) * 0.35));
-	NORMAL = normalize((VIEW_MATRIX * vec4(wave_n, 0.0)).xyz);
+	float r1 = sin(v_world_pos.x * 1.8 + t * 1.5 + cos(v_world_pos.z * 1.5 - t));
+	float r2 = cos(v_world_pos.z * 2.2 - t * 1.3 + sin(v_world_pos.x * 1.7 + t * 0.8));
 
-	// Cor da água por profundidade analítica + Fresnel do céu + espuma suave na margem.
-	vec3 water_col = mix(shallow_color, deep_color, smoothstep(0.0, 0.78, depth_factor));
-	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	water_col = mix(water_col, sky_reflect_color, fresnel * 0.55);
+	vec3 n_ws = normalize(vec3(r1 * 0.08, 1.0, r2 * 0.08));
+	vec3 view_ws = normalize(CAMERA_POSITION_WORLD - v_world_pos);
+	vec3 sun_ws = normalize(sun_direction);
 
-	// Anéis suaves de espuma perto da borda do lago.
-	float foam_wave = sin(sdf * 26.0 - TIME * 2.2 + r_c * 2.0) * 0.5 + 0.5;
-	float shore_band = 1.0 - smoothstep(-0.14, 0.02, sdf);
-	float foam_mask = smoothstep(0.55, 0.92, foam_wave) * (1.0 - smoothstep(0.0, 0.16, -sdf)) * step(sdf, 0.04);
-	foam_mask = max(foam_mask, smoothstep(-0.045, 0.015, sdf) * 0.65);
+	float fresnel = pow(1.0 - clamp(dot(n_ws, view_ws), 0.0, 1.0), 3.0);
+	vec3 half_vec = normalize(sun_ws + view_ws);
+	float sun_spec = pow(max(dot(n_ws, half_vec), 0.0), 64.0);
 
-	water_col = mix(water_col, foam_color, clamp(foam_mask, 0.0, 0.85));
+	vec3 water_col = mix(shallow_color, deep_color, smoothstep(0.0, 0.72, depth_factor));
+	water_col = mix(water_col, sky_reflect_color, fresnel * 0.52);
+	water_col += sun_glint_color * sun_spec * 0.95;
+
+	// Espuma delicada contornando a margem do lago.
+	float foam_wave = sin(v_sdf * 24.0 - t * 2.0 + r1 * 1.5) * 0.5 + 0.5;
+	float shore_foam = smoothstep(0.58, 0.92, foam_wave) * (1.0 - smoothstep(0.0, 0.16, -v_sdf)) * step(v_sdf, 0.03);
+	shore_foam = max(shore_foam, smoothstep(-0.04, 0.015, v_sdf) * 0.72);
+
+	water_col = mix(water_col, foam_color, clamp(shore_foam, 0.0, 0.88));
 
 	ALBEDO = water_col;
-	ROUGHNESS = mix(0.10, 0.45, clamp(foam_mask, 0.0, 1.0));
-	METALLIC = 0.05;
-	SPECULAR = 0.85;
-	ALPHA = mix(0.76, 0.95, smoothstep(0.0, 0.55, depth_factor) + fresnel * 0.35);
-	ALPHA = max(ALPHA, shore_band * 0.0);
+	ALPHA = mix(0.82, 0.96, smoothstep(0.0, 0.5, depth_factor) + fresnel * 0.25);
 }

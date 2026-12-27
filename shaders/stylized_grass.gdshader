@@ -1,12 +1,18 @@
 shader_type spatial;
-render_mode cull_disabled, diffuse_lambert_wrap, specular_disabled, world_vertex_coords;
+render_mode cull_disabled, unshaded, world_vertex_coords;
 
-uniform vec3 base_color : source_color = vec3(0.13, 0.32, 0.11);
-uniform vec3 tip_color : source_color = vec3(0.52, 0.80, 0.25);
-uniform vec3 translucency_color : source_color = vec3(0.95, 0.84, 0.36);
+// Shader de grama ultra-otimizado para GPU mobile:
+// iluminação solar, variação de cor e translucidez calculadas no vertex shader (fragmento mínimo).
+
+uniform vec3 base_color : source_color = vec3(0.11, 0.30, 0.10);
+uniform vec3 tip_color : source_color = vec3(0.48, 0.78, 0.22);
+uniform vec3 sun_tint : source_color = vec3(1.0, 0.92, 0.74);
+uniform vec3 ambient_tint : source_color = vec3(0.42, 0.56, 0.62);
+uniform vec3 translucency_color : source_color = vec3(0.95, 0.86, 0.34);
+uniform vec3 sun_direction = vec3(0.24, 0.37, -0.90);
 uniform float color_variation : hint_range(0.0, 0.35) = 0.14;
 
-// Modo de simulação física da grama: 0 = Estática, 1 = Vento Leve, 2 = Completa (Vento + Rajadas + Interação)
+// Modo de física da grama: 0 = Estática, 1 = Vento Leve, 2 = Completa (Vento + Rajadas + Interação)
 uniform int physics_mode = 2;
 uniform float sim_time = 0.0;
 uniform float wind_speed : hint_range(0.0, 6.0) = 1.9;
@@ -18,8 +24,7 @@ uniform vec3 player_position = vec3(0.0, 0.0, 0.0);
 uniform float interaction_radius : hint_range(0.5, 6.0) = 2.5;
 uniform float interaction_strength : hint_range(0.0, 2.0) = 0.80;
 
-varying float v_height;
-varying float v_patch;
+varying vec3 v_lit_color;
 
 void vertex() {
 	float height = clamp(UV.y, 0.0, 1.0);
@@ -32,13 +37,11 @@ void vertex() {
 
 		float displacement = 0.0;
 		if (physics_mode == 1) {
-			// Simulação leve: apenas 1 onda senoidal simples.
 			displacement = sin(t + phase) * wind_strength * bend_weight;
 		} else {
-			// Simulação completa: onda principal + rajadas + micro-turbulência lateral.
 			float primary_wave = sin(t + phase);
 			float gust_wave = sin(t * 0.42 + phase * 0.32) * 0.5 + 0.5;
-			float flutter = sin(t * 2.3 + VERTEX.x * 1.9 - VERTEX.z * 1.7) * 0.16;
+			float flutter = sin(t * 2.3 + VERTEX.x * 1.9 - VERTEX.z * 1.7) * 0.14;
 			displacement = (primary_wave * 0.62 + gust_wave * 0.38 + flutter) * wind_strength * bend_weight;
 		}
 
@@ -46,7 +49,6 @@ void vertex() {
 		VERTEX.z += w_dir.y * displacement;
 		VERTEX.y -= abs(displacement) * 0.22;
 
-		// Dobra física interativa afastando a grama quando o jogador caminha por perto.
 		if (physics_mode >= 2 && interaction_strength > 0.001) {
 			vec2 to_grass = VERTEX.xz - player_position.xz;
 			float dist = length(to_grass);
@@ -61,19 +63,24 @@ void vertex() {
 		}
 	}
 
-	NORMAL = vec3(0.0, 1.0, 0.0);
+	// Iluminação estilizada calculada por vértice (muito mais rápida em GPUs mobile).
+	float patch_n = sin(VERTEX.x * 0.15) * cos(VERTEX.z * 0.17) * 0.5 + 0.5;
+	vec3 albedo = mix(base_color, tip_color, height);
+	float shift = (patch_n - 0.5) * color_variation;
+	albedo = clamp(albedo + vec3(shift * 0.7, shift, shift * 0.3), 0.0, 1.0);
 
-	v_height = height;
-	v_patch = sin(VERTEX.x * 0.16) * cos(VERTEX.z * 0.18) * 0.5 + 0.5;
+	vec3 sun_ws = normalize(sun_direction);
+	vec3 view_ws = normalize(CAMERA_POSITION_WORLD - VERTEX);
+	float back_light = max(dot(view_ws, -sun_ws), 0.0);
+	float sun_wrap = clamp(sun_ws.y * 0.65 + 0.45, 0.0, 1.0);
+	float ao = mix(0.58, 1.08, height);
+
+	vec3 light_col = sun_tint * (sun_wrap * ao * 0.92) + ambient_tint * 0.44;
+	vec3 translucency = translucency_color * (back_light * back_light * height * 0.36);
+
+	v_lit_color = albedo * light_col + translucency;
 }
 
 void fragment() {
-	vec3 albedo = mix(base_color, tip_color, v_height);
-	float patch_shift = (v_patch - 0.5) * color_variation;
-	albedo = clamp(albedo + vec3(patch_shift * 0.7, patch_shift, patch_shift * 0.3), 0.0, 1.0);
-
-	ALBEDO = albedo;
-	ROUGHNESS = 1.0;
-	METALLIC = 0.0;
-	BACKLIGHT = translucency_color * (v_height * 0.55);
+	ALBEDO = v_lit_color;
 }

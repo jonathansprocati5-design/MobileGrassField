@@ -7,11 +7,11 @@ extends ColorRect
 @export var sun_light: DirectionalLight3D
 
 var rays_enabled: bool = true
-var ray_intensity: float = 0.85
-var ray_length: float = 0.85
-var ray_spread: float = 0.95
+var ray_intensity: float = 0.55
+var ray_length: float = 0.72
+var ray_spread: float = 0.78
 var ray_density: float = 1.0
-var ray_color: Color = Color(1.0, 0.85, 0.52)
+var ray_color: Color = Color(1.0, 0.84, 0.48)
 
 var _shader_mat: ShaderMaterial
 
