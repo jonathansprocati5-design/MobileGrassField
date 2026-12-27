@@ -17,6 +17,7 @@ signal interacted
 var _active_touch_id: int = -1
 var _mouse_active: bool = false
 var _is_pressed: bool = false
+var _input_enabled: bool = true
 var _center_local: Vector2 = Vector2.ZERO
 var _knob_offset: Vector2 = Vector2.ZERO
 var _touch_input: Vector2 = Vector2.ZERO
@@ -27,6 +28,12 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
+func set_input_enabled(enabled: bool) -> void:
+	_input_enabled = enabled
+	if not _input_enabled and _is_pressed:
+		_end_press()
+
+
 func _process(delta: float) -> void:
 	var target_alpha: float = active_alpha if _is_pressed else 0.0
 	if not is_equal_approx(_visual_alpha, target_alpha):
@@ -35,6 +42,8 @@ func _process(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if not _input_enabled:
+		return
 	if event is InputEventScreenTouch:
 		_handle_screen_touch(event)
 	elif event is InputEventScreenDrag:

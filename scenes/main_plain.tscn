@@ -1,48 +1,56 @@
-[gd_scene load_steps=13 format=3]
+[gd_scene load_steps=21 format=3]
 
-[ext_resource type="Shader" path="res://shaders/stylized_plain.gdshader" id="1_plain_shader"]
-[ext_resource type="Shader" path="res://shaders/stylized_grass.gdshader" id="2_grass_shader"]
-[ext_resource type="Script" path="res://scripts/environment/grass_field_spawner.gd" id="3_grass_spawner"]
-[ext_resource type="Script" path="res://scripts/movement/plain_explorer.gd" id="4_explorer"]
-[ext_resource type="Script" path="res://scripts/input/floating_joystick.gd" id="5_joystick"]
-[ext_resource type="Script" path="res://scripts/input/touch_look_area.gd" id="6_look"]
-[ext_resource type="Script" path="res://scripts/ui/hud_hint_fade.gd" id="7_hint"]
+[ext_resource type="Shader" path="res://shaders/stylized_sky.gdshader" id="1_sky_shader"]
+[ext_resource type="Shader" path="res://shaders/stylized_plain.gdshader" id="2_plain_shader"]
+[ext_resource type="Shader" path="res://shaders/stylized_water.gdshader" id="3_water_shader"]
+[ext_resource type="Shader" path="res://shaders/stylized_grass.gdshader" id="4_grass_shader"]
+[ext_resource type="Shader" path="res://shaders/sun_rays.gdshader" id="5_rays_shader"]
+[ext_resource type="Script" path="res://scripts/environment/plain_terrain.gd" id="6_terrain_script"]
+[ext_resource type="Script" path="res://scripts/environment/grass_field_spawner.gd" id="7_grass_script"]
+[ext_resource type="Script" path="res://scripts/movement/plain_explorer.gd" id="8_explorer_script"]
+[ext_resource type="Script" path="res://scripts/input/floating_joystick.gd" id="9_joystick_script"]
+[ext_resource type="Script" path="res://scripts/input/touch_look_area.gd" id="10_look_script"]
+[ext_resource type="Script" path="res://scripts/ui/hud_hint_fade.gd" id="11_hint_script"]
+[ext_resource type="Script" path="res://scripts/effects/sun_rays_controller.gd" id="12_rays_script"]
+[ext_resource type="Script" path="res://scripts/ui/settings_menu.gd" id="13_settings_script"]
 
-[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
-sky_top_color = Color(0.36, 0.67, 0.94, 1)
-sky_horizon_color = Color(0.75, 0.89, 0.96, 1)
-ground_bottom_color = Color(0.24, 0.38, 0.2, 1)
-ground_horizon_color = Color(0.62, 0.78, 0.72, 1)
-sun_angle_max = 18.0
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_sky"]
+shader = ExtResource("1_sky_shader")
 
 [sub_resource type="Sky" id="Sky_main"]
-sky_material = SubResource("ProceduralSkyMaterial_sky")
+sky_material = SubResource("ShaderMaterial_sky")
 
 [sub_resource type="Environment" id="Environment_main"]
 background_mode = 2
 sky = SubResource("Sky_main")
 ambient_light_source = 3
-ambient_light_energy = 0.72
+ambient_light_sky_contribution = 0.85
+ambient_light_energy = 0.82
 tonemap_mode = 2
+tonemap_exposure = 1.06
 fog_enabled = true
 fog_mode = 1
-fog_light_color = Color(0.74, 0.88, 0.96, 1)
+fog_light_color = Color(0.86, 0.90, 0.92, 1)
+fog_sun_scatter = 0.28
 fog_density = 1.0
-fog_sky_affect = 0.25
-fog_depth_begin = 28.0
-fog_depth_end = 78.0
+fog_sky_affect = 0.22
+fog_depth_begin = 32.0
+fog_depth_end = 94.0
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_plain"]
 render_priority = 0
-shader = ExtResource("1_plain_shader")
+shader = ExtResource("2_plain_shader")
 
-[sub_resource type="PlaneMesh" id="PlaneMesh_ground"]
-material = SubResource("ShaderMaterial_plain")
-size = Vector2(100, 100)
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_water"]
+render_priority = 0
+shader = ExtResource("3_water_shader")
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_grass"]
 render_priority = 0
-shader = ExtResource("2_grass_shader")
+shader = ExtResource("4_grass_shader")
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_rays"]
+shader = ExtResource("5_rays_shader")
 
 [node name="MainPlain" type="Node3D"]
 
@@ -50,34 +58,41 @@ shader = ExtResource("2_grass_shader")
 environment = SubResource("Environment_main")
 
 [node name="SunLight" type="DirectionalLight3D" parent="."]
-position = Vector3(0, 12, 0)
-rotation = Vector3(-0.733038, 0.610865, 0)
-light_color = Color(1, 0.96, 0.88, 1)
-light_energy = 1.15
+position = Vector3(0, 14, 0)
+rotation = Vector3(-0.38, 2.74, 0)
+light_color = Color(1, 0.91, 0.74, 1)
+light_energy = 1.4
 shadow_enabled = true
-shadow_opacity = 0.55
+shadow_bias = 0.04
+shadow_opacity = 0.62
+shadow_blur = 1.6
 directional_shadow_mode = 0
-directional_shadow_max_distance = 35.0
+directional_shadow_max_distance = 42.0
 
-[node name="PlainGround" type="MeshInstance3D" parent="."]
-cast_shadow = 0
-mesh = SubResource("PlaneMesh_ground")
+[node name="PlainTerrain" type="Node3D" parent="."]
+script = ExtResource("6_terrain_script")
+plain_material = SubResource("ShaderMaterial_plain")
+water_material = SubResource("ShaderMaterial_water")
 
-[node name="GrassField" type="Node3D" parent="."]
-script = ExtResource("3_grass_spawner")
+[node name="GrassField" type="Node3D" parent="." node_paths=PackedStringArray("explorer_node")]
+script = ExtResource("7_grass_script")
 grass_material = SubResource("ShaderMaterial_grass")
+explorer_node = NodePath("../ExplorerRig")
 field_size = 96.0
 chunk_size = 16.0
-tufts_per_chunk = 280
-max_render_distance = 46.0
+tufts_per_chunk = 720
+max_render_distance = 48.0
 
 [node name="ExplorerRig" type="Node3D" parent="." node_paths=PackedStringArray("joystick", "look_area", "camera_pivot")]
-script = ExtResource("4_explorer")
+position = Vector3(-2, 0, 6)
+rotation = Vector3(0, -0.38, 0)
+script = ExtResource("8_explorer_script")
 joystick = NodePath("../MobileHUD/FloatingJoystick")
 look_area = NodePath("../MobileHUD/TouchLookArea")
 camera_pivot = NodePath("CameraPivot")
 eye_height = 1.75
-plain_half_extent = 45.0
+initial_pitch_deg = -4.0
+plain_half_extent = 44.0
 
 [node name="CameraPivot" type="Node3D" parent="ExplorerRig"]
 position = Vector3(0, 1.75, 0)
@@ -86,9 +101,25 @@ position = Vector3(0, 1.75, 0)
 current = true
 fov = 65.0
 near = 0.12
-far = 95.0
+far = 115.0
+
+[node name="SunRaysLayer" type="CanvasLayer" parent="."]
+layer = 1
+
+[node name="SunRaysOverlay" type="ColorRect" parent="SunRaysLayer" node_paths=PackedStringArray("camera", "sun_light")]
+material = SubResource("ShaderMaterial_rays")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("12_rays_script")
+camera = NodePath("../../ExplorerRig/CameraPivot/MainCamera")
+sun_light = NodePath("../../SunLight")
 
 [node name="MobileHUD" type="CanvasLayer" parent="."]
+layer = 2
 
 [node name="FloatingJoystick" type="Control" parent="MobileHUD"]
 layout_mode = 3
@@ -97,7 +128,7 @@ anchor_right = 0.55
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-script = ExtResource("5_joystick")
+script = ExtResource("9_joystick_script")
 
 [node name="TouchLookArea" type="Control" parent="MobileHUD"]
 layout_mode = 3
@@ -107,7 +138,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-script = ExtResource("6_look")
+script = ExtResource("10_look_script")
 
 [node name="HintLabel" type="Label" parent="MobileHUD" node_paths=PackedStringArray("joystick", "look_area")]
 anchors_preset = 7
@@ -115,20 +146,34 @@ anchor_left = 0.5
 anchor_top = 1.0
 anchor_right = 0.5
 anchor_bottom = 1.0
-offset_left = -260.0
+offset_left = -280.0
 offset_top = -54.0
-offset_right = 260.0
+offset_right = 280.0
 offset_bottom = -20.0
 grow_horizontal = 2
 grow_vertical = 0
-theme_override_colors/font_color = Color(1, 1, 1, 0.88)
-theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.45)
+theme_override_colors/font_color = Color(1, 1, 1, 0.9)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.5)
 theme_override_constants/shadow_offset_x = 1
 theme_override_constants/shadow_offset_y = 1
 theme_override_font_sizes/font_size = 18
 text = "Toque à esquerda para mover  •  Arraste à direita para olhar"
 horizontal_alignment = 1
 vertical_alignment = 1
-script = ExtResource("7_hint")
+script = ExtResource("11_hint_script")
+joystick = NodePath("../FloatingJoystick")
+look_area = NodePath("../TouchLookArea")
+
+[node name="SettingsMenu" type="Control" parent="MobileHUD" node_paths=PackedStringArray("grass_spawner", "sun_rays", "sun_light", "joystick", "look_area")]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("13_settings_script")
+grass_spawner = NodePath("../../GrassField")
+sun_rays = NodePath("../../SunRaysLayer/SunRaysOverlay")
+sun_light = NodePath("../../SunLight")
 joystick = NodePath("../FloatingJoystick")
 look_area = NodePath("../TouchLookArea")
