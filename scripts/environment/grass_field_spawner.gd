@@ -127,7 +127,6 @@ func _build_chunks() -> void:
 			var half_chunk: float = actual_chunk_size * 0.5
 
 			var transforms: Array[Transform3D] = []
-			transforms.reserve(tufts_per_chunk)
 
 			for _i in range(tufts_per_chunk):
 				var local_x: float = rng.randf_range(-half_chunk, half_chunk)
