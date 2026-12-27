@@ -39,26 +39,58 @@ Projeto base minimalista para jogo mobile 3D focado em **baixo custo de GPU/CPU*
 
 ---
 
+## Compilar Android (APK / AAB) direto no GitHub Actions
+
+O repositório já possui o workflow [`.github/workflows/build-android.yml`](.github/workflows/build-android.yml) e o script [`MobileGrassFieldBuildPipeline.cs`](Assets/Editor/MobileGrassFieldBuildPipeline.cs), que gera a cena inicial URP automaticamente na nuvem e compila o projeto com **IL2CPP + ARM64 + Vulkan/OpenGL ES 3.0**.
+
+### 1. Configurar os Secrets da licença Unity (uma única vez)
+
+No GitHub, acesse **Settings → Secrets and variables → Actions → New repository secret** e cadastre:
+
+- **Licença Personal (gratuita):**
+  1. Ative a licença gratuita uma vez no Unity Hub (*Preferences → Licenses → Add → Get a free personal license*) para gerar o arquivo `Unity_lic.ulf`:
+     - Windows: `C:\ProgramData\Unity\Unity_lic.ulf`
+     - macOS: `/Library/Application Support/Unity/Unity_lic.ulf`
+     - Linux: `~/.local/share/unity3d/Unity/Unity_lic.ulf`
+  2. Crie os 3 Secrets:
+     - `UNITY_LICENSE` — cole todo o conteúdo do arquivo `Unity_lic.ulf`
+     - `UNITY_EMAIL` — e-mail da sua conta Unity
+     - `UNITY_PASSWORD` — senha da sua conta Unity
+- **Licença Pro/Plus:** em vez de `UNITY_LICENSE`, use `UNITY_SERIAL` junto com `UNITY_EMAIL` e `UNITY_PASSWORD`.
+
+### 2. Disparar o build (inclusive pelo celular)
+
+1. Abra a aba **Actions** do repositório no GitHub.
+2. Selecione **Build Android (Unity URP)**.
+3. Toque em **Run workflow**, escolha `apk` (para instalar direto no celular) ou `aab` (Google Play) e confirme.
+4. Ao finalizar, baixe o pacote em **Artifacts → `MobileGrassField-Android-apk`**.
+
+---
+
 ## Estrutura pensada para evoluir
 
 ```text
+.github/
+└── workflows/
+    └── build-android.yml               # Compila APK/AAB no GitHub Actions (GameCI)
 Assets/
 ├── Editor/
-│   └── MobileGrassFieldSceneSetup.cs   # Gera URP, materiais e cena pronta em 1 clique
+│   ├── MobileGrassFieldBuildPipeline.cs # Build headless Android (IL2CPP/ARM64/Vulkan)
+│   └── MobileGrassFieldSceneSetup.cs    # Gera URP, materiais e cena pronta em 1 clique
 ├── Scripts/
 │   ├── Core/
 │   │   └── MobilePerformanceBootstrap.cs
 │   ├── Environment/
-│   │   └── GrassFieldSpawner.cs        # Chunks + GPU Instancing da grama
+│   │   └── GrassFieldSpawner.cs         # Chunks + GPU Instancing da grama
 │   ├── Input/
-│   │   ├── IMovementInputProvider.cs   # Interface desacoplada de entrada
-│   │   ├── FloatingJoystick.cs         # Controle flutuante touch
-│   │   └── TouchLookArea.cs            # Rotação de câmera por toque
+│   │   ├── IMovementInputProvider.cs    # Interface desacoplada de entrada
+│   │   ├── FloatingJoystick.cs          # Controle flutuante touch
+│   │   └── TouchLookArea.cs             # Rotação de câmera por toque
 │   └── Movement/
-│       └── PlainExplorerController.cs  # Movimentação leve sobre a planície
+│       └── PlainExplorerController.cs   # Movimentação leve sobre a planície
 └── Shaders/
-    ├── MobileStylizedGrass.shader      # Shader URP de grama com vento (half precision)
-    └── MobileStylizedPlain.shader      # Shader URP do terreno da planície
+    ├── MobileStylizedGrass.shader       # Shader URP de grama com vento (half precision)
+    └── MobileStylizedPlain.shader       # Shader URP do terreno da planície
 ```
 
 ### Próximos incrementos sugeridos

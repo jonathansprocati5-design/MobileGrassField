@@ -1,0 +1,95 @@
+name: Build Android (Unity URP)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_format:
+        description: "Formato do pacote Android"
+        required: true
+        default: "apk"
+        type: choice
+        options:
+          - apk
+          - aab
+  # Para compilar automaticamente a cada push na main depois de configurar os Secrets,
+  # basta descomentar as linhas abaixo:
+  # push:
+  #   branches: [ main ]
+
+jobs:
+  build-android:
+    name: Build Android (${{ inputs.build_format || 'apk' }})
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verificar Secrets da licença Unity
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          if [ -z "$UNITY_EMAIL" ] || [ -z "$UNITY_PASSWORD" ]; then
+            echo "::error::Secrets UNITY_EMAIL e UNITY_PASSWORD não configurados. Vá em Settings > Secrets and variables > Actions e adicione suas credenciais Unity."
+            exit 1
+          fi
+          if [ -z "$UNITY_LICENSE" ] && [ -z "$UNITY_SERIAL" ]; then
+            echo "::error::Secret UNITY_LICENSE (licença Personal .ulf) ou UNITY_SERIAL (Pro) não configurado. Veja as instruções no README.md."
+            exit 1
+          fi
+
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Liberar espaço em disco no runner para imagem Unity Android
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Cache da pasta Library
+        uses: actions/cache@v4
+        with:
+          path: Library
+          key: Library-Android-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
+          restore-keys: |
+            Library-Android-
+
+      - name: Cache incremental do build Unity (Bee / IL2CPP)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/_github_home/.cache/unity3d/bee
+          key: IncrementalBuildCache-Android-${{ github.sha }}
+          restore-keys: |
+            IncrementalBuildCache-Android-
+
+      - name: Compilar projeto Unity para Android
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          unityVersion: auto
+          targetPlatform: Android
+          buildName: MobileGrassField
+          buildsPath: build/Android
+          androidExportType: ${{ inputs.build_format == 'aab' && 'androidAppBundle' || 'androidPackage' }}
+          buildMethod: MobileGrassField.Editor.MobileGrassFieldBuildPipeline.BuildAndroid
+          customParameters: -buildFormat ${{ inputs.build_format || 'apk' }} -buildOutputPath build/Android/MobileGrassField.${{ inputs.build_format || 'apk' }}
+          allowDirtyBuild: true
+
+      - name: Publicar artefato Android para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: MobileGrassField-Android-${{ inputs.build_format || 'apk' }}
+          path: build/Android
+          if-no-files-found: error
