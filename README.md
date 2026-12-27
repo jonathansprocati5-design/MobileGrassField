@@ -1,99 +1,59 @@
-# MobileGrassField (Unity URP + C#)
+# MobileGrassField (Godot 4 — Mobile Renderer)
 
-Projeto base minimalista para jogo mobile 3D focado em **baixo custo de GPU/CPU**, pronto para ir sendo incrementado ao longo do tempo.
+Projeto base minimalista para jogo mobile 3D em **Godot 4.4 (Mobile Renderer)**, focado em **baixo custo de GPU/CPU**, pronto para ir incrementando ao longo do tempo e com **compilação automática de APK direto no GitHub Actions** (sem precisar de licença nem PC).
 
-## O que já está implementado
+## O que está implementado
 
-- **Planície estilizada leve** ([`MobileStylizedPlain.shader`](Assets/Shaders/MobileStylizedPlain.shader)):
-  - Shader HLSL compatível com **SRP Batcher** e precisão `half` para GPUs mobile.
-  - Variação orgânica de cor procedural (sem custo de múltiplas texturas pesadas).
-  - Recebe 1 luz direcional suave e neblina de horizonte.
-- **Campo de grama em tempo real com vento** ([`MobileStylizedGrass.shader`](Assets/Shaders/MobileStylizedGrass.shader) + [`GrassFieldSpawner.cs`](Assets/Scripts/Environment/GrassFieldSpawner.cs)):
-  - Tufos geométricos low-poly (9 triângulos por tufo) **sem alpha-clip/transparência**, evitando *overdraw* em GPUs mobile.
-  - Renderização via **GPU Instancing** (`Graphics.RenderMeshInstanced`) dividida em chunks espaciais com *distance* e *frustum culling* e **zero alocações por frame**.
-  - Vento calculado no *vertex shader* e leve translucidez nas pontas contra o sol.
-- **Iluminação leve**:
-  - 1 luz direcional (`SunLight`) + iluminação ambiente `Trilight` + `Fog` linear casando com a cor do céu (sem custo de skybox procedural pesado).
-  - URP mobile sem HDR, 1 cascata de sombra e sem passes extras de *Depth/Opaque Texture*.
-- **Controle flutuante (Floating Joystick)** ([`FloatingJoystick.cs`](Assets/Scripts/Input/FloatingJoystick.cs)):
-  - Aparece exatamente onde você toca na metade esquerda da tela e desaparece ao soltar.
-  - Acompanha o dedo suavemente se arrastar além do raio máximo.
-  - Área direita opcional ([`TouchLookArea.cs`](Assets/Scripts/Input/TouchLookArea.cs)) para girar a câmera arrastando o dedo.
-  - No Unity Editor, também aceita teclado (`WASD` / setas) para testes rápidos.
-- **Movimentação modular sem personagem 3D nem animações** ([`PlainExplorerController.cs`](Assets/Scripts/Movement/PlainExplorerController.cs)):
-  - Desacoplada via interface [`IMovementInputProvider`](Assets/Scripts/Input/IMovementInputProvider.cs), pronta para receber modelos 3D, física ou sistemas novos sem reescrever o controle.
+- **Planície estilizada leve** ([`stylized_plain.gdshader`](shaders/stylized_plain.gdshader)):
+  - Shader leve sem PBR especular pesado (`diffuse_lambert, specular_disabled`).
+  - Variação orgânica procedural de tons de grama (sem custo de múltiplas texturas).
+- **Campo de grama com vento e GPU Instancing** ([`stylized_grass.gdshader`](shaders/stylized_grass.gdshader) + [`grass_field_spawner.gd`](scripts/environment/grass_field_spawner.gd)):
+  - Tufos geométricos *low-poly* (3 lâminas / 9 triângulos por tufo), **sem transparência/*alpha-clip*** (evita *overdraw* em GPUs mobile).
+  - Dividido em *chunks* de `MultiMeshInstance3D` com `visibility_range_end` e *frustum culling* executados nativamente em C++ (custo zero de script por frame).
+  - Vento ondulando em espaço de mundo no *vertex shader* e leve translucidez contra o sol (`BACKLIGHT`).
+- **Iluminação leve** ([`main_plain.tscn`](scenes/main_plain.tscn)):
+  - 1 `DirectionalLight3D` com sombra ortogonal simples (`1024px`, 1 cascata) + céu procedural leve + `Fog` suave no horizonte (sem SDFGI, SSR ou pós-processamento pesado).
+- **Controle flutuante multitouch** ([`floating_joystick.gd`](scripts/input/floating_joystick.gd) + [`touch_look_area.gd`](scripts/input/touch_look_area.gd)):
+  - O joystick surge exatamente onde você toca na metade esquerda da tela, acompanha o dedo se passar do raio e some suavemente ao soltar.
+  - A metade direita permite girar a câmera arrastando o dedo de forma independente (multitouch real).
+  - No PC/Editor, também aceita mouse e `WASD`/setas.
+- **Movimentação modular sem personagem 3D nem animações** ([`plain_explorer.gd`](scripts/movement/plain_explorer.gd)):
+  - Base limpa pronta para adicionar relevo, física ou modelos 3D depois.
 
 ---
 
-## Como abrir e executar no Unity
+## Como baixar o APK compilado pelo celular
 
-1. Abra o **Unity Hub** e clique em **Add > Add project from disk**, selecionando a pasta `MobileGrassField`.
-   - Recomendado: **Unity 6 LTS** (`6000.0.x`) ou **Unity 2022.3 LTS** (com URP).
-2. Após a importação inicial, no menu superior do Unity clique em:
-   `Tools > Mobile Grass Field > Criar Cena Inicial (URP)`
-3. Isso criará automaticamente:
-   - `Assets/Settings/MobileURP_Asset.asset` e `MobileURP_Renderer.asset`
-   - `Assets/Materials/M_StylizedPlain.mat` e `M_StylizedGrass.mat`
-   - `Assets/Scenes/MainPlain.unity`
-4. Aperte **Play** (no Game View você pode clicar/arrastar com o mouse na metade esquerda para testar o controle flutuante, na metade direita para olhar em volta, ou usar `WASD`).
-
----
-
-## Compilar Android (APK / AAB) direto no GitHub Actions
-
-O repositório já possui o workflow [`.github/workflows/build-android.yml`](.github/workflows/build-android.yml) e o script [`MobileGrassFieldBuildPipeline.cs`](Assets/Editor/MobileGrassFieldBuildPipeline.cs), que gera a cena inicial URP automaticamente na nuvem e compila o projeto com **IL2CPP + ARM64 + Vulkan/OpenGL ES 3.0**.
-
-### 1. Configurar os Secrets da licença Unity (uma única vez)
-
-No GitHub, acesse **Settings → Secrets and variables → Actions → New repository secret** e cadastre:
-
-- **Licença Personal (gratuita):**
-  1. Ative a licença gratuita uma vez no Unity Hub (*Preferences → Licenses → Add → Get a free personal license*) para gerar o arquivo `Unity_lic.ulf`:
-     - Windows: `C:\ProgramData\Unity\Unity_lic.ulf`
-     - macOS: `/Library/Application Support/Unity/Unity_lic.ulf`
-     - Linux: `~/.local/share/unity3d/Unity/Unity_lic.ulf`
-  2. Crie os 3 Secrets:
-     - `UNITY_LICENSE` — cole todo o conteúdo do arquivo `Unity_lic.ulf`
-     - `UNITY_EMAIL` — e-mail da sua conta Unity
-     - `UNITY_PASSWORD` — senha da sua conta Unity
-- **Licença Pro/Plus:** em vez de `UNITY_LICENSE`, use `UNITY_SERIAL` junto com `UNITY_EMAIL` e `UNITY_PASSWORD`.
-
-### 2. Disparar o build (inclusive pelo celular)
+A cada push na branch `main` (ou clicando manualmente em **Run workflow**), o workflow [`.github/workflows/build-android.yml`](.github/workflows/build-android.yml) gera o APK automaticamente:
 
 1. Abra a aba **Actions** do repositório no GitHub.
-2. Selecione **Build Android (Unity URP)**.
-3. Toque em **Run workflow**, escolha `apk` (para instalar direto no celular) ou `aab` (Google Play) e confirme.
-4. Ao finalizar, baixe o pacote em **Artifacts → `MobileGrassField-Android-apk`**.
+2. Abra a execução mais recente de **Build Android APK (Godot 4)**.
+3. Role até **Artifacts** e baixe **`MobileGrassField-Android-APK`**.
+4. Extraia o `.zip` no celular e instale o `MobileGrassField.apk`.
 
 ---
 
-## Estrutura pensada para evoluir
+## Estrutura do projeto
 
 ```text
 .github/
 └── workflows/
-    └── build-android.yml               # Compila APK/AAB no GitHub Actions (GameCI)
-Assets/
-├── Editor/
-│   ├── MobileGrassFieldBuildPipeline.cs # Build headless Android (IL2CPP/ARM64/Vulkan)
-│   └── MobileGrassFieldSceneSetup.cs    # Gera URP, materiais e cena pronta em 1 clique
-├── Scripts/
-│   ├── Core/
-│   │   └── MobilePerformanceBootstrap.cs
-│   ├── Environment/
-│   │   └── GrassFieldSpawner.cs         # Chunks + GPU Instancing da grama
-│   ├── Input/
-│   │   ├── IMovementInputProvider.cs    # Interface desacoplada de entrada
-│   │   ├── FloatingJoystick.cs          # Controle flutuante touch
-│   │   └── TouchLookArea.cs             # Rotação de câmera por toque
-│   └── Movement/
-│       └── PlainExplorerController.cs   # Movimentação leve sobre a planície
-└── Shaders/
-    ├── MobileStylizedGrass.shader       # Shader URP de grama com vento (half precision)
-    └── MobileStylizedPlain.shader       # Shader URP do terreno da planície
+    └── build-android.yml                 # Gera APK Android no GitHub (sem licença/secrets)
+scenes/
+└── main_plain.tscn                       # Cena principal (planície, luz, câmera e HUD)
+scripts/
+├── environment/
+│   └── grass_field_spawner.gd            # Chunks MultiMeshInstance3D (GPU Instancing)
+├── input/
+│   ├── floating_joystick.gd              # Controle flutuante multitouch
+│   └── touch_look_area.gd                # Giro de câmera multitouch
+├── movement/
+│   └── plain_explorer.gd                 # Movimentação suave pela planície
+└── ui/
+    └── hud_hint_fade.gd                  # Dica inicial que some após o primeiro toque
+shaders/
+├── stylized_grass.gdshader               # Shader de grama com vento e translucidez
+└── stylized_plain.gdshader               # Shader leve do chão da planície
+export_presets.cfg                        # Preset Android (APK arm64-v8a + armeabi-v7a)
+project.godot                             # Configuração Godot 4.4 (Mobile Renderer)
 ```
-
-### Próximos incrementos sugeridos
-- Adicionar terreno com relevo (altura por *heightmap* compartilhada entre o chão, a grama e o controlador).
-- Adicionar botões flutuantes de ação (pular, correr, interagir) na camada `MobileHUD`.
-- Adicionar interatividade na grama (curvar a grama sob a posição do jogador passando um `Vector4 _PlayerPos` global para `MobileStylizedGrass.shader`).

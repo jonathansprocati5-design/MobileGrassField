@@ -1,95 +1,90 @@
-name: Build Android (Unity URP)
+name: Build Android APK (Godot 4)
 
 on:
+  push:
+    branches: [ main ]
   workflow_dispatch:
-    inputs:
-      build_format:
-        description: "Formato do pacote Android"
-        required: true
-        default: "apk"
-        type: choice
-        options:
-          - apk
-          - aab
-  # Para compilar automaticamente a cada push na main depois de configurar os Secrets,
-  # basta descomentar as linhas abaixo:
-  # push:
-  #   branches: [ main ]
+
+env:
+  GODOT_VERSION: "4.4.1"
+  GODOT_RELEASE: "4.4.1-stable"
 
 jobs:
-  build-android:
-    name: Build Android (${{ inputs.build_format || 'apk' }})
+  build-apk:
+    name: Exportar APK Android
     runs-on: ubuntu-latest
 
     steps:
-      - name: Verificar Secrets da licença Unity
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        run: |
-          if [ -z "$UNITY_EMAIL" ] || [ -z "$UNITY_PASSWORD" ]; then
-            echo "::error::Secrets UNITY_EMAIL e UNITY_PASSWORD não configurados. Vá em Settings > Secrets and variables > Actions e adicione suas credenciais Unity."
-            exit 1
-          fi
-          if [ -z "$UNITY_LICENSE" ] && [ -z "$UNITY_SERIAL" ]; then
-            echo "::error::Secret UNITY_LICENSE (licença Personal .ulf) ou UNITY_SERIAL (Pro) não configurado. Veja as instruções no README.md."
-            exit 1
-          fi
-
       - name: Checkout do repositório
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Liberar espaço em disco no runner para imagem Unity Android
-        uses: jlumbroso/free-disk-space@v1.3.1
-        with:
-          tool-cache: false
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: true
-          docker-images: true
-          swap-storage: true
-
-      - name: Cache da pasta Library
+      - name: Cache do Godot e templates de exportação
+        id: cache-godot
         uses: actions/cache@v4
         with:
-          path: Library
-          key: Library-Android-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
-          restore-keys: |
-            Library-Android-
+          path: |
+            /tmp/godot-bin
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_RELEASE }}-linux-android-v1
 
-      - name: Cache incremental do build Unity (Bee / IL2CPP)
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/_github_home/.cache/unity3d/bee
-          key: IncrementalBuildCache-Android-${{ github.sha }}
-          restore-keys: |
-            IncrementalBuildCache-Android-
+      - name: Baixar Godot ${{ env.GODOT_RELEASE }} e templates Android
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/godot-bin
+          mkdir -p ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
 
-      - name: Compilar projeto Unity para Android
-        uses: game-ci/unity-builder@v4
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        with:
-          unityVersion: auto
-          targetPlatform: Android
-          buildName: MobileGrassField
-          buildsPath: build/Android
-          androidExportType: ${{ inputs.build_format == 'aab' && 'androidAppBundle' || 'androidPackage' }}
-          buildMethod: MobileGrassField.Editor.MobileGrassFieldBuildPipeline.BuildAndroid
-          customParameters: -buildFormat ${{ inputs.build_format || 'apk' }} -buildOutputPath build/Android/MobileGrassField.${{ inputs.build_format || 'apk' }}
-          allowDirtyBuild: true
+          curl -fSL -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d /tmp/godot-bin
+          chmod +x /tmp/godot-bin/Godot_v${GODOT_RELEASE}_linux.x86_64
 
-      - name: Publicar artefato Android para download
+          curl -fSL -o /tmp/templates.tpz \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_export_templates.tpz"
+          unzip -q /tmp/templates.tpz "templates/android_*" "templates/version.txt" -d /tmp/godot-tpl
+          mv /tmp/godot-tpl/templates/* ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+          rm -rf /tmp/godot.zip /tmp/templates.tpz /tmp/godot-tpl
+
+      - name: Configurar Android SDK e keystore de debug
+        run: |
+          mkdir -p ~/.android ~/.config/godot build
+
+          keytool -genkeypair -v \
+            -keystore ~/.android/debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+          JAVA_PATH="${JAVA_HOME_17_X64:-${JAVA_HOME}}"
+          SETTINGS_FILE="$HOME/.config/godot/editor_settings-4.4.tres"
+          cat > "$SETTINGS_FILE" << EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "${ANDROID_HOME}"
+          export/android/java_sdk_path = "${JAVA_PATH}"
+          export/android/debug_keystore = "${HOME}/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+
+          cat "$SETTINGS_FILE"
+
+      - name: Importar recursos e exportar APK Android
+        run: |
+          GODOT_BIN="/tmp/godot-bin/Godot_v${GODOT_RELEASE}_linux.x86_64"
+          "$GODOT_BIN" --headless --import --quit
+          "$GODOT_BIN" --headless --export-debug "Android" build/MobileGrassField.apk
+
+          ls -lh build/MobileGrassField.apk
+          test -s build/MobileGrassField.apk
+
+      - name: Disponibilizar APK para download
         uses: actions/upload-artifact@v4
         with:
-          name: MobileGrassField-Android-${{ inputs.build_format || 'apk' }}
-          path: build/Android
+          name: MobileGrassField-Android-APK
+          path: build/MobileGrassField.apk
           if-no-files-found: error
