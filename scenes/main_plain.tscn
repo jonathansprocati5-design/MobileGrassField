@@ -1,4 +1,4 @@
-[gd_scene load_steps=28 format=3]
+[gd_scene load_steps=31 format=3]
 
 [ext_resource type="Shader" path="res://shaders/stylized_sky.gdshader" id="1_sky_shader"]
 [ext_resource type="Shader" path="res://shaders/stylized_plain.gdshader" id="2_plain_shader"]
@@ -6,6 +6,7 @@
 [ext_resource type="Shader" path="res://shaders/stylized_grass.gdshader" id="4_grass_shader"]
 [ext_resource type="Shader" path="res://shaders/stylized_tree.gdshader" id="5_tree_shader"]
 [ext_resource type="Shader" path="res://shaders/sun_rays.gdshader" id="6_rays_shader"]
+[ext_resource type="Shader" path="res://shaders/stylized_flora.gdshader" id="20_flora_shader"]
 [ext_resource type="Script" path="res://scripts/world/world_manager.gd" id="7_world_manager"]
 [ext_resource type="Script" path="res://scripts/movement/plain_explorer.gd" id="8_explorer_script"]
 [ext_resource type="Script" path="res://scripts/input/floating_joystick.gd" id="9_joystick_script"]
@@ -19,6 +20,7 @@
 [ext_resource type="Script" path="res://scripts/gameplay/interaction_system.gd" id="17_interaction"]
 [ext_resource type="Script" path="res://scripts/ui/game_hud.gd" id="18_game_hud"]
 [ext_resource type="Script" path="res://scripts/gameplay/main_plain_controller.gd" id="19_main_ctrl"]
+[ext_resource type="Script" path="res://scripts/effects/falling_leaves_controller.gd" id="21_falling_leaves"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_sky"]
 shader = ExtResource("1_sky_shader")
@@ -43,8 +45,8 @@ fog_light_color = Color(0.64, 0.81, 0.94, 1)
 fog_sun_scatter = 0.0
 fog_density = 0.55
 fog_sky_affect = 0.12
-fog_depth_begin = 42.0
-fog_depth_end = 92.0
+fog_depth_begin = 54.0
+fog_depth_end = 118.0
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_plain"]
 render_priority = 0
@@ -63,6 +65,10 @@ shader_parameter/sun_direction = Vector3(0.256, 0.38, -0.889)
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_tree"]
 render_priority = 0
 shader = ExtResource("5_tree_shader")
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_flora"]
+render_priority = 0
+shader = ExtResource("20_flora_shader")
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_rays"]
 shader = ExtResource("6_rays_shader")
@@ -96,11 +102,12 @@ plain_material = SubResource("ShaderMaterial_plain")
 water_material = SubResource("ShaderMaterial_water")
 grass_material = SubResource("ShaderMaterial_grass")
 tree_material = SubResource("ShaderMaterial_tree")
+flora_material = SubResource("ShaderMaterial_flora")
 explorer_node = NodePath("../ExplorerRig")
 camera = NodePath("../ExplorerRig/CameraPivot/MainCamera")
 world_environment = NodePath("../WorldEnvironment")
 initial_seed = "2026"
-chunk_render_radius = 3
+chunk_render_radius = 4
 grass_tufts_per_chunk = 1050
 max_grass_distance = 46.0
 
@@ -124,7 +131,7 @@ position = Vector3(0, 0.42, 5.2)
 current = true
 fov = 65.0
 near = 0.15
-far = 114.0
+far = 144.0
 
 [node name="DayNightController" type="Node" parent="." node_paths=PackedStringArray("sun_light", "world_environment", "world_manager", "sun_rays")]
 script = ExtResource("14_day_night")
@@ -138,6 +145,11 @@ script = ExtResource("15_weather")
 world_manager = NodePath("../WorldManager")
 world_environment = NodePath("../WorldEnvironment")
 day_night = NodePath("../DayNightController")
+explorer_node = NodePath("../ExplorerRig")
+
+[node name="FallingLeavesController" type="Node3D" parent="." node_paths=PackedStringArray("world_manager", "explorer_node")]
+script = ExtResource("21_falling_leaves")
+world_manager = NodePath("../WorldManager")
 explorer_node = NodePath("../ExplorerRig")
 
 [node name="WildlifeManager" type="Node3D" parent="." node_paths=PackedStringArray("world_manager", "explorer_node", "day_night")]

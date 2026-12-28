@@ -1,18 +1,22 @@
 class_name StructureMeshes
 extends RefCounted
 
-## Construtor procedural low-poly de estruturas de biomas (POIs), pontes sobre rios,
+## Construtor procedural texturizado de estruturas de biomas (POIs), pontes sobre rios,
 ## relíquias colecionáveis e construções do jogador (fogueira, barraca, ponte).
+## Usa 4 materiais alimentados pelo TextureLibrary: madeira, pedra, telhas e tecido.
 
-var base_mat: StandardMaterial3D
+var wood_mat: StandardMaterial3D
+var stone_mat: StandardMaterial3D
+var roof_mat: StandardMaterial3D
+var cloth_mat: StandardMaterial3D
 var emissive_mat: StandardMaterial3D
 
 
 func _init() -> void:
-	base_mat = StandardMaterial3D.new()
-	base_mat.vertex_color_use_as_albedo = true
-	base_mat.roughness = 0.92
-	base_mat.metallic = 0.0
+	wood_mat = _make_tex_mat()
+	stone_mat = _make_tex_mat()
+	roof_mat = _make_tex_mat()
+	cloth_mat = _make_tex_mat()
 
 	emissive_mat = StandardMaterial3D.new()
 	emissive_mat.albedo_color = Color(1.0, 0.80, 0.36)
@@ -20,6 +24,25 @@ func _init() -> void:
 	emissive_mat.emission = Color(1.0, 0.72, 0.25)
 	emissive_mat.emission_energy_multiplier = 0.0
 	emissive_mat.roughness = 0.4
+
+	apply_textures()
+
+
+func _make_tex_mat() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.90
+	m.metallic = 0.0
+	return m
+
+
+func apply_textures() -> void:
+	if TextureLibrary == null:
+		return
+	wood_mat.albedo_texture = TextureLibrary.get_tex("wood_planks")
+	stone_mat.albedo_texture = TextureLibrary.get_tex("stone_bricks")
+	roof_mat.albedo_texture = TextureLibrary.get_tex("roof_shingles")
+	cloth_mat.albedo_texture = TextureLibrary.get_tex("cloth_weave")
 
 
 func build_poi_node(poi: Dictionary) -> Dictionary:
@@ -43,53 +66,79 @@ func build_poi_node(poi: Dictionary) -> Dictionary:
 			return _build_village(poi)
 
 
+func _new_sts() -> Dictionary:
+	var d := {
+		"wood": SurfaceTool.new(),
+		"stone": SurfaceTool.new(),
+		"roof": SurfaceTool.new(),
+		"cloth": SurfaceTool.new(),
+	}
+	for k in d.keys():
+		(d[k] as SurfaceTool).begin(Mesh.PRIMITIVE_TRIANGLES)
+	return d
+
+
+func _commit_sts(parent: Node3D, sts: Dictionary, prefix: String) -> void:
+	var mats := { "wood": wood_mat, "stone": stone_mat, "roof": roof_mat, "cloth": cloth_mat }
+	for k in ["wood", "stone", "roof", "cloth"]:
+		var st: SurfaceTool = sts[k]
+		st.generate_normals()
+		var mesh: ArrayMesh = st.commit()
+		if mesh.get_surface_count() == 0:
+			continue
+		var mi := MeshInstance3D.new()
+		mi.name = "%s_%s" % [prefix, k]
+		mi.mesh = mesh
+		mi.material_override = mats[k]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		parent.add_child(mi)
+
+
 func _build_village(poi: Dictionary) -> Dictionary:
 	var root := Node3D.new()
 	root.name = "POI_Village"
 	root.rotation.y = float(poi.get("rot_y", 0.0))
 
-	var cols := PackedVector3Array() # (local_x, local_z, radius)
+	var cols := PackedVector3Array()
 	var lights: Array[OmniLight3D] = []
 	var emissive_nodes: Array[MeshInstance3D] = []
 	var npc_spawns: Array[Vector3] = [Vector3(2.8, 0.0, 2.2), Vector3(-3.2, 0.0, 1.5)]
+	var sts := _new_sts()
 
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	# Poço central
-	_add_box(st, Vector3(0.0, 0.45, 0.0), Vector3(1.8, 0.9, 1.8), Color(0.54, 0.54, 0.56))
-	_add_box(st, Vector3(0.0, 0.94, 0.0), Vector3(1.3, 0.08, 1.3), Color(0.14, 0.42, 0.62))
-	_add_box(st, Vector3(-0.78, 1.55, 0.0), Vector3(0.16, 1.4, 0.16), Color(0.42, 0.27, 0.16))
-	_add_box(st, Vector3(0.78, 1.55, 0.0), Vector3(0.16, 1.4, 0.16), Color(0.42, 0.27, 0.16))
-	_add_gable_roof(st, Vector3(0.0, 2.25, 0.0), 2.1, 1.7, 0.85, 0.0, Color(0.68, 0.28, 0.20))
+	# Poço central em pedra + teto em telhas
+	_add_box(sts["stone"], Vector3(0.0, 0.45, 0.0), Vector3(1.8, 0.9, 1.8), Color(0.76, 0.76, 0.78))
+	_add_box(sts["cloth"], Vector3(0.0, 0.94, 0.0), Vector3(1.3, 0.08, 1.3), Color(0.18, 0.50, 0.72))
+	_add_box(sts["wood"], Vector3(-0.78, 1.55, 0.0), Vector3(0.16, 1.4, 0.16), Color(0.56, 0.36, 0.22))
+	_add_box(sts["wood"], Vector3(0.78, 1.55, 0.0), Vector3(0.16, 1.4, 0.16), Color(0.56, 0.36, 0.22))
+	_add_gable_roof(sts["roof"], Vector3(0.0, 2.25, 0.0), 2.1, 1.7, 0.85, 0.0, Color(0.84, 0.38, 0.28))
 	cols.append(Vector3(0.0, 0.0, 1.25))
 
-	# 2 Casas estilizadas
+	# 2 Casas com paredes texturizadas, madeira nas portas e telhado de telhas
 	var house_defs := [
-		{ "pos": Vector3(-6.2, 0.0, -3.5), "yaw": 0.4, "roof": Color(0.72, 0.28, 0.20) },
-		{ "pos": Vector3(6.4, 0.0, -4.0), "yaw": -0.5, "roof": Color(0.60, 0.34, 0.18) },
+		{ "pos": Vector3(-6.2, 0.0, -3.5), "yaw": 0.4, "roof": Color(0.86, 0.36, 0.26) },
+		{ "pos": Vector3(6.4, 0.0, -4.0), "yaw": -0.5, "roof": Color(0.76, 0.44, 0.24) },
 	]
 	for hd in house_defs:
 		var hp: Vector3 = hd["pos"]
 		var hyaw: float = hd["yaw"]
-		_add_house(st, hp, hyaw, Color(0.84, 0.78, 0.66), hd["roof"])
+		_add_house(sts, hp, hyaw, Color(0.92, 0.87, 0.78), hd["roof"], true)
 		cols.append(Vector3(hp.x, hp.z, 2.85))
 		var win := _make_window_glow(hp + Basis(Vector3.UP, hyaw) * Vector3(0.0, 1.35, 1.92), hyaw)
 		root.add_child(win)
 		emissive_nodes.append(win)
 
-	# Moinho de vento
+	# Moinho de vento em pedra e teto em telhas
 	var wm_pos := Vector3(0.5, 0.0, 8.2)
-	_add_box(st, wm_pos + Vector3(0.0, 2.8, 0.0), Vector3(2.8, 5.6, 2.8), Color(0.82, 0.78, 0.70))
-	_add_pyramid(st, wm_pos + Vector3(0.0, 5.6, 0.0), 2.2, 1.8, Color(0.52, 0.26, 0.18))
+	_add_box(sts["stone"], wm_pos + Vector3(0.0, 2.8, 0.0), Vector3(2.8, 5.6, 2.8), Color(0.90, 0.86, 0.78))
+	_add_pyramid(sts["roof"], wm_pos + Vector3(0.0, 5.6, 0.0), 2.2, 1.8, Color(0.68, 0.34, 0.22))
 	cols.append(Vector3(wm_pos.x, wm_pos.z, 2.0))
 
-	# Cercas decorativas
+	# Cercas de madeira
 	for i in range(-2, 3):
-		_add_box(st, Vector3(float(i) * 1.4, 0.45, -8.5), Vector3(0.16, 0.9, 0.16), Color(0.46, 0.31, 0.18))
-	_add_box(st, Vector3(0.0, 0.62, -8.5), Vector3(5.8, 0.12, 0.10), Color(0.50, 0.35, 0.21))
+		_add_box(sts["wood"], Vector3(float(i) * 1.4, 0.45, -8.5), Vector3(0.16, 0.9, 0.16), Color(0.62, 0.42, 0.25))
+	_add_box(sts["wood"], Vector3(0.0, 0.62, -8.5), Vector3(5.8, 0.12, 0.10), Color(0.66, 0.46, 0.28))
 
-	_attach_mesh(root, st, "VillageMesh")
+	_commit_sts(root, sts, "Village")
 
 	var blades := _make_windmill_blades()
 	blades.position = wm_pos + Vector3(0.0, 4.6, 1.58)
@@ -117,33 +166,25 @@ func _build_forest_camp(poi: Dictionary) -> Dictionary:
 
 	var cols := PackedVector3Array()
 	var lights: Array[OmniLight3D] = []
-	var emissive_nodes: Array[MeshInstance3D] = []
-	var npc_spawns: Array[Vector3] = [Vector3(1.8, 0.0, 1.2)]
+	var sts := _new_sts()
 
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	# Cabana de madeira
-	_add_house(st, Vector3(-4.2, 0.0, -2.5), 0.35, Color(0.48, 0.32, 0.19), Color(0.30, 0.22, 0.14))
+	_add_house(sts, Vector3(-4.2, 0.0, -2.5), 0.35, Color(0.68, 0.48, 0.30), Color(0.42, 0.30, 0.20), false)
 	cols.append(Vector3(-4.2, -2.5, 2.8))
 
-	# Torre de vigia simples
 	var tp := Vector3(4.8, 0.0, -2.0)
 	for sx in [-0.9, 0.9]:
 		for sz in [-0.9, 0.9]:
-			_add_box(st, tp + Vector3(sx, 2.1, sz), Vector3(0.24, 4.2, 0.24), Color(0.40, 0.26, 0.15))
-	_add_box(st, tp + Vector3(0.0, 4.2, 0.0), Vector3(2.4, 0.24, 2.4), Color(0.48, 0.32, 0.18))
-	_add_pyramid(st, tp + Vector3(0.0, 5.2, 0.0), 1.9, 1.4, Color(0.26, 0.42, 0.22))
+			_add_box(sts["wood"], tp + Vector3(sx, 2.1, sz), Vector3(0.24, 4.2, 0.24), Color(0.56, 0.38, 0.22))
+	_add_box(sts["wood"], tp + Vector3(0.0, 4.2, 0.0), Vector3(2.4, 0.24, 2.4), Color(0.66, 0.46, 0.28))
+	_add_pyramid(sts["roof"], tp + Vector3(0.0, 5.2, 0.0), 1.9, 1.4, Color(0.36, 0.56, 0.30))
 	cols.append(Vector3(tp.x, tp.z, 1.65))
 
-	# Fogueira + tronco banco
-	_add_campfire_geometry(st, Vector3(0.0, 0.0, 2.0))
-	_add_box(st, Vector3(-1.8, 0.22, 2.2), Vector3(0.42, 0.42, 1.7), Color(0.42, 0.27, 0.16))
+	_add_campfire_geometry(sts, Vector3(0.0, 0.0, 2.0))
+	_add_box(sts["wood"], Vector3(-1.8, 0.22, 2.2), Vector3(0.42, 0.42, 1.7), Color(0.58, 0.38, 0.22))
 	cols.append(Vector3(0.0, 2.0, 0.65))
 
-	_attach_mesh(root, st, "ForestCampMesh")
-	var fire_fx := _make_fire_fx(Vector3(0.0, 0.22, 2.0))
-	root.add_child(fire_fx)
+	_commit_sts(root, sts, "ForestCamp")
+	root.add_child(_make_fire_fx(Vector3(0.0, 0.22, 2.0)))
 	var light := _make_warm_light(Vector3(0.0, 1.1, 2.0), 10.0, 1.8)
 	root.add_child(light)
 	lights.append(light)
@@ -153,8 +194,8 @@ func _build_forest_camp(poi: Dictionary) -> Dictionary:
 		"colliders": cols,
 		"windmill_blades": null,
 		"lights": lights,
-		"emissive_nodes": emissive_nodes,
-		"npc_spawns": npc_spawns,
+		"emissive_nodes": [],
+		"npc_spawns": [Vector3(1.8, 0.0, 1.2)],
 		"relic_local_pos": Vector3(4.8, 5.3, -2.0) if bool(poi.get("has_relic", false)) else Vector3.INF,
 	}
 
@@ -166,22 +207,19 @@ func _build_savanna_camp(poi: Dictionary) -> Dictionary:
 
 	var cols := PackedVector3Array()
 	var lights: Array[OmniLight3D] = []
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sts := _new_sts()
 
-	# 2 tendas cônicas
-	_add_pyramid(st, Vector3(-3.8, 0.0, -1.8), 2.3, 3.2, Color(0.84, 0.62, 0.34))
-	_add_pyramid(st, Vector3(3.8, 0.0, -2.2), 2.1, 2.9, Color(0.76, 0.42, 0.26))
+	_add_pyramid(sts["cloth"], Vector3(-3.8, 0.0, -1.8), 2.3, 3.2, Color(0.92, 0.72, 0.42))
+	_add_pyramid(sts["cloth"], Vector3(3.8, 0.0, -2.2), 2.1, 2.9, Color(0.84, 0.50, 0.32))
 	cols.append(Vector3(-3.8, -1.8, 2.1))
 	cols.append(Vector3(3.8, -2.2, 1.9))
 
-	# Totem de pedra
-	_add_box(st, Vector3(0.0, 1.8, -4.5), Vector3(0.9, 3.6, 0.9), Color(0.58, 0.50, 0.40))
-	_add_box(st, Vector3(0.0, 3.1, -4.5), Vector3(1.8, 0.45, 0.65), Color(0.66, 0.52, 0.38))
+	_add_box(sts["stone"], Vector3(0.0, 1.8, -4.5), Vector3(0.9, 3.6, 0.9), Color(0.76, 0.66, 0.54))
+	_add_box(sts["stone"], Vector3(0.0, 3.1, -4.5), Vector3(1.8, 0.45, 0.65), Color(0.84, 0.68, 0.50))
 	cols.append(Vector3(0.0, -4.5, 0.9))
 
-	_add_campfire_geometry(st, Vector3(0.0, 0.0, 1.8))
-	_attach_mesh(root, st, "SavannaCampMesh")
+	_add_campfire_geometry(sts, Vector3(0.0, 0.0, 1.8))
+	_commit_sts(root, sts, "SavannaCamp")
 	root.add_child(_make_fire_fx(Vector3(0.0, 0.22, 1.8)))
 	var light := _make_warm_light(Vector3(0.0, 1.0, 1.8), 10.0, 1.8)
 	root.add_child(light)
@@ -204,27 +242,23 @@ func _build_desert_ruin(poi: Dictionary) -> Dictionary:
 	root.rotation.y = float(poi.get("rot_y", 0.0))
 
 	var cols := PackedVector3Array()
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sts := _new_sts()
 
-	# Pirâmide escalonada de arenito
-	var sand_dark := Color(0.70, 0.54, 0.34)
-	var sand_light := Color(0.84, 0.69, 0.45)
-	_add_box(st, Vector3(0.0, 0.65, -2.0), Vector3(9.6, 1.3, 9.6), sand_dark)
-	_add_box(st, Vector3(0.0, 1.9, -2.0), Vector3(6.8, 1.2, 6.8), sand_light)
-	_add_box(st, Vector3(0.0, 3.0, -2.0), Vector3(4.2, 1.0, 4.2), sand_dark)
-	_add_pyramid(st, Vector3(0.0, 3.5, -2.0), 2.1, 1.8, Color(0.90, 0.76, 0.42))
+	var sand_dark := Color(0.84, 0.68, 0.44)
+	var sand_light := Color(0.95, 0.82, 0.58)
+	_add_box(sts["stone"], Vector3(0.0, 0.65, -2.0), Vector3(9.6, 1.3, 9.6), sand_dark)
+	_add_box(sts["stone"], Vector3(0.0, 1.9, -2.0), Vector3(6.8, 1.2, 6.8), sand_light)
+	_add_box(sts["stone"], Vector3(0.0, 3.0, -2.0), Vector3(4.2, 1.0, 4.2), sand_dark)
+	_add_pyramid(sts["stone"], Vector3(0.0, 3.5, -2.0), 2.1, 1.8, Color(0.98, 0.86, 0.50))
 	cols.append(Vector3(0.0, -2.0, 4.2))
 
-	# Pilares antigos ao redor
 	for p in [Vector3(-5.8, 0.0, 4.8), Vector3(5.8, 0.0, 4.8), Vector3(-5.8, 0.0, -7.2), Vector3(5.8, 0.0, -7.2)]:
 		var h: float = 3.2 if p.x > 0.0 else 2.2
-		_add_box(st, p + Vector3(0.0, h * 0.5, 0.0), Vector3(0.85, h, 0.85), sand_light)
+		_add_box(sts["stone"], p + Vector3(0.0, h * 0.5, 0.0), Vector3(0.85, h, 0.85), sand_light)
 		cols.append(Vector3(p.x, p.z, 0.72))
 
-	# Pedestal frontal da relíquia
-	_add_box(st, Vector3(0.0, 0.5, 4.8), Vector3(1.2, 1.0, 1.2), sand_dark)
-	_attach_mesh(root, st, "DesertRuinMesh")
+	_add_box(sts["stone"], Vector3(0.0, 0.5, 4.8), Vector3(1.2, 1.0, 1.2), sand_dark)
+	_commit_sts(root, sts, "DesertRuin")
 
 	return {
 		"root": root,
@@ -245,17 +279,14 @@ func _build_taiga_lodge(poi: Dictionary) -> Dictionary:
 	var cols := PackedVector3Array()
 	var lights: Array[OmniLight3D] = []
 	var emissive_nodes: Array[MeshInstance3D] = []
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sts := _new_sts()
 
-	_add_house(st, Vector3(0.0, 0.0, -1.5), 0.0, Color(0.42, 0.28, 0.18), Color(0.88, 0.92, 0.96))
-	# Chaminé de pedra
-	_add_box(st, Vector3(1.3, 3.6, -2.0), Vector3(0.68, 2.2, 0.68), Color(0.48, 0.50, 0.52))
+	_add_house(sts, Vector3(0.0, 0.0, -1.5), 0.0, Color(0.62, 0.44, 0.30), Color(0.92, 0.96, 1.0), false)
+	_add_box(sts["stone"], Vector3(1.3, 3.6, -2.0), Vector3(0.68, 2.2, 0.68), Color(0.70, 0.72, 0.74))
 	cols.append(Vector3(0.0, -1.5, 2.95))
 
-	# Fogueira externa
-	_add_campfire_geometry(st, Vector3(0.0, 0.0, 3.6))
-	_attach_mesh(root, st, "TaigaLodgeMesh")
+	_add_campfire_geometry(sts, Vector3(0.0, 0.0, 3.6))
+	_commit_sts(root, sts, "TaigaLodge")
 
 	var win := _make_window_glow(Vector3(0.0, 1.35, 0.42), 0.0)
 	root.add_child(win)
@@ -283,19 +314,17 @@ func _build_snow_shrine(poi: Dictionary) -> Dictionary:
 	root.rotation.y = float(poi.get("rot_y", 0.0))
 
 	var cols := PackedVector3Array()
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sts := _new_sts()
 
-	# Plataforma + Arco de pedra nevado
-	_add_box(st, Vector3(0.0, 0.22, 0.0), Vector3(6.8, 0.44, 6.8), Color(0.62, 0.68, 0.76))
-	_add_box(st, Vector3(-2.1, 2.1, -1.0), Vector3(0.9, 3.8, 0.9), Color(0.48, 0.54, 0.62))
-	_add_box(st, Vector3(2.1, 2.1, -1.0), Vector3(0.9, 3.8, 0.9), Color(0.48, 0.54, 0.62))
-	_add_box(st, Vector3(0.0, 4.1, -1.0), Vector3(5.6, 0.75, 1.1), Color(0.90, 0.94, 0.98))
-	_add_box(st, Vector3(0.0, 0.72, 0.6), Vector3(1.1, 1.0, 1.1), Color(0.46, 0.52, 0.62))
+	_add_box(sts["stone"], Vector3(0.0, 0.22, 0.0), Vector3(6.8, 0.44, 6.8), Color(0.80, 0.85, 0.92))
+	_add_box(sts["stone"], Vector3(-2.1, 2.1, -1.0), Vector3(0.9, 3.8, 0.9), Color(0.68, 0.74, 0.82))
+	_add_box(sts["stone"], Vector3(2.1, 2.1, -1.0), Vector3(0.9, 3.8, 0.9), Color(0.68, 0.74, 0.82))
+	_add_box(sts["stone"], Vector3(0.0, 4.1, -1.0), Vector3(5.6, 0.75, 1.1), Color(0.94, 0.97, 1.0))
+	_add_box(sts["stone"], Vector3(0.0, 0.72, 0.6), Vector3(1.1, 1.0, 1.1), Color(0.66, 0.72, 0.82))
 	cols.append(Vector3(-2.1, -1.0, 0.8))
 	cols.append(Vector3(2.1, -1.0, 0.8))
 
-	_attach_mesh(root, st, "SnowShrineMesh")
+	_commit_sts(root, sts, "SnowShrine")
 	var light := _make_warm_light(Vector3(0.0, 2.2, 0.6), 9.0, 1.3)
 	light.light_color = Color(0.55, 0.86, 1.0)
 	root.add_child(light)
@@ -318,18 +347,16 @@ func _build_swamp_dock(poi: Dictionary) -> Dictionary:
 
 	var cols := PackedVector3Array()
 	var lights: Array[OmniLight3D] = []
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sts := _new_sts()
 
-	# Deck elevado em estacas
 	for sx in [-2.6, 2.6]:
 		for sz in [-2.6, 2.6]:
-			_add_box(st, Vector3(sx, 0.4, sz), Vector3(0.28, 1.8, 0.28), Color(0.28, 0.20, 0.14))
-	_add_box(st, Vector3(0.0, 0.8, 0.0), Vector3(6.2, 0.24, 6.2), Color(0.40, 0.30, 0.20))
-	_add_house(st, Vector3(0.0, 0.9, -0.4), 0.0, Color(0.36, 0.32, 0.22), Color(0.22, 0.34, 0.20))
+			_add_box(sts["wood"], Vector3(sx, 0.4, sz), Vector3(0.28, 1.8, 0.28), Color(0.46, 0.34, 0.24))
+	_add_box(sts["wood"], Vector3(0.0, 0.8, 0.0), Vector3(6.2, 0.24, 6.2), Color(0.58, 0.44, 0.30))
+	_add_house(sts, Vector3(0.0, 0.9, -0.4), 0.0, Color(0.54, 0.48, 0.34), Color(0.32, 0.46, 0.28), false)
 	cols.append(Vector3(0.0, -0.4, 2.7))
 
-	_attach_mesh(root, st, "SwampDockMesh")
+	_commit_sts(root, sts, "SwampDock")
 	var light := _make_warm_light(Vector3(0.0, 2.2, 2.2), 10.0, 1.5)
 	light.light_color = Color(0.68, 1.0, 0.56)
 	root.add_child(light)
@@ -353,26 +380,24 @@ func build_river_bridge_node(spec: Dictionary) -> Dictionary:
 
 	var length: float = float(spec["length"])
 	var width: float = float(spec["width"])
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sts := _new_sts()
 
-	var wood_deck := Color(0.48, 0.32, 0.18)
-	var wood_post := Color(0.34, 0.22, 0.12)
-	_add_box(st, Vector3(0.0, -0.10, 0.0), Vector3(width, 0.22, length), wood_deck)
+	var wood_deck := Color(0.72, 0.52, 0.32)
+	var wood_post := Color(0.52, 0.36, 0.22)
+	_add_box(sts["wood"], Vector3(0.0, -0.10, 0.0), Vector3(width, 0.22, length), wood_deck)
 
-	# Postes e corrimãos laterais
 	var steps: int = 5
 	for i in range(steps + 1):
 		var z: float = lerpf(-length * 0.48, length * 0.48, float(i) / float(steps))
 		for sx in [-width * 0.48, width * 0.48]:
-			_add_box(st, Vector3(sx, 0.52, z), Vector3(0.18, 1.05, 0.18), wood_post)
+			_add_box(sts["wood"], Vector3(sx, 0.52, z), Vector3(0.18, 1.05, 0.18), wood_post)
 			if i == 0 or i == steps:
-				_add_box(st, Vector3(sx, -1.2, z), Vector3(0.24, 2.4, 0.24), wood_post)
+				_add_box(sts["wood"], Vector3(sx, -1.2, z), Vector3(0.24, 2.4, 0.24), wood_post)
 
-	_add_box(st, Vector3(-width * 0.48, 0.92, 0.0), Vector3(0.12, 0.12, length), wood_deck)
-	_add_box(st, Vector3(width * 0.48, 0.92, 0.0), Vector3(0.12, 0.12, length), wood_deck)
+	_add_box(sts["wood"], Vector3(-width * 0.48, 0.92, 0.0), Vector3(0.12, 0.12, length), wood_deck)
+	_add_box(sts["wood"], Vector3(width * 0.48, 0.92, 0.0), Vector3(0.12, 0.12, length), wood_deck)
 
-	_attach_mesh(root, st, "BridgeMesh")
+	_commit_sts(root, sts, "Bridge")
 	return {
 		"root": root,
 		"bridge_box": {
@@ -392,9 +417,9 @@ func build_relic_node() -> Node3D:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_add_pyramid(st, Vector3(0.0, 0.0, 0.0), 0.36, 0.58, Color(1.0, 0.84, 0.22))
 	_add_pyramid_inv(st, Vector3(0.0, 0.0, 0.0), 0.36, 0.58, Color(0.95, 0.66, 0.14))
-	var mesh: ArrayMesh = st.commit()
+	st.generate_normals()
 	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
+	mi.mesh = st.commit()
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.emission_enabled = true
@@ -409,59 +434,53 @@ func build_relic_node() -> Node3D:
 
 func build_player_structure(kind: String) -> Node3D:
 	var root := Node3D.new()
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sts := _new_sts()
 	match kind:
 		"campfire":
 			root.name = "PlayerCampfire"
-			_add_campfire_geometry(st, Vector3.ZERO)
-			_attach_mesh(root, st, "Mesh")
+			_add_campfire_geometry(sts, Vector3.ZERO)
+			_commit_sts(root, sts, "Campfire")
 			root.add_child(_make_fire_fx(Vector3(0.0, 0.22, 0.0)))
-			var light := _make_warm_light(Vector3(0.0, 1.0, 0.0), 12.0, 2.2)
-			root.add_child(light)
+			root.add_child(_make_warm_light(Vector3(0.0, 1.0, 0.0), 12.0, 2.2))
 		"tent":
 			root.name = "PlayerTent"
-			_add_tent_geometry(st)
-			_attach_mesh(root, st, "Mesh")
+			_add_gable_roof(sts["cloth"], Vector3(0.0, 0.0, 0.0), 2.5, 3.2, 1.75, 0.0, Color(0.94, 0.48, 0.30))
+			_add_box(sts["wood"], Vector3(0.0, 0.06, 0.0), Vector3(2.3, 0.12, 3.0), Color(0.56, 0.40, 0.26))
+			_commit_sts(root, sts, "Tent")
 		"bridge":
 			root.name = "PlayerBridge"
-			_add_box(st, Vector3(0.0, 0.05, 0.0), Vector3(2.8, 0.22, 5.2), Color(0.50, 0.34, 0.19))
-			_add_box(st, Vector3(-1.32, 0.45, 0.0), Vector3(0.12, 0.12, 5.2), Color(0.38, 0.25, 0.14))
-			_add_box(st, Vector3(1.32, 0.45, 0.0), Vector3(0.12, 0.12, 5.2), Color(0.38, 0.25, 0.14))
-			_attach_mesh(root, st, "Mesh")
+			_add_box(sts["wood"], Vector3(0.0, 0.05, 0.0), Vector3(2.8, 0.22, 5.2), Color(0.72, 0.52, 0.32))
+			_add_box(sts["wood"], Vector3(-1.32, 0.45, 0.0), Vector3(0.12, 0.12, 5.2), Color(0.58, 0.40, 0.24))
+			_add_box(sts["wood"], Vector3(1.32, 0.45, 0.0), Vector3(0.12, 0.12, 5.2), Color(0.58, 0.40, 0.24))
+			_commit_sts(root, sts, "PBridge")
 	return root
 
 
-func _add_house(st: SurfaceTool, pos: Vector3, yaw: float, wall_col: Color, roof_col: Color) -> void:
-	_add_box_rot(st, pos + Vector3(0.0, 1.35, 0.0), yaw, Vector3(3.8, 2.7, 3.8), wall_col)
-	_add_box_rot(st, pos + Basis(Vector3.UP, yaw) * Vector3(0.0, 0.85, 1.92), yaw, Vector3(0.85, 1.65, 0.12), Color(0.34, 0.21, 0.12))
-	_add_gable_roof(st, pos + Vector3(0.0, 2.7, 0.0), 4.6, 4.6, 1.65, yaw, roof_col)
+func _add_house(sts: Dictionary, pos: Vector3, yaw: float, wall_col: Color, roof_col: Color, stone_wall: bool) -> void:
+	var wall_st: SurfaceTool = sts["stone"] if stone_wall else sts["wood"]
+	_add_box_rot(wall_st, pos + Vector3(0.0, 1.35, 0.0), yaw, Vector3(3.8, 2.7, 3.8), wall_col)
+	_add_box_rot(sts["wood"], pos + Basis(Vector3.UP, yaw) * Vector3(0.0, 0.85, 1.92), yaw, Vector3(0.85, 1.65, 0.12), Color(0.52, 0.34, 0.20))
+	_add_gable_roof(sts["roof"], pos + Vector3(0.0, 2.7, 0.0), 4.6, 4.6, 1.65, yaw, roof_col)
 
 
-func _add_campfire_geometry(st: SurfaceTool, pos: Vector3) -> void:
+func _add_campfire_geometry(sts: Dictionary, pos: Vector3) -> void:
 	for i in range(6):
 		var a: float = float(i) * (TAU / 6.0)
-		_add_box(st, pos + Vector3(cos(a) * 0.48, 0.12, sin(a) * 0.48), Vector3(0.26, 0.24, 0.26), Color(0.46, 0.46, 0.48))
-	_add_box_rot(st, pos + Vector3(0.0, 0.16, 0.0), 0.4, Vector3(0.16, 0.14, 0.72), Color(0.38, 0.23, 0.12))
-	_add_box_rot(st, pos + Vector3(0.0, 0.18, 0.0), -0.8, Vector3(0.16, 0.14, 0.72), Color(0.34, 0.20, 0.10))
-
-
-func _add_tent_geometry(st: SurfaceTool) -> void:
-	_add_gable_roof(st, Vector3(0.0, 0.0, 0.0), 2.5, 3.2, 1.75, 0.0, Color(0.86, 0.40, 0.24))
-	_add_box(st, Vector3(0.0, 0.06, 0.0), Vector3(2.3, 0.12, 3.0), Color(0.34, 0.26, 0.18))
+		_add_box(sts["stone"], pos + Vector3(cos(a) * 0.48, 0.12, sin(a) * 0.48), Vector3(0.26, 0.24, 0.26), Color(0.68, 0.68, 0.70))
+	_add_box_rot(sts["wood"], pos + Vector3(0.0, 0.16, 0.0), 0.4, Vector3(0.16, 0.14, 0.72), Color(0.56, 0.36, 0.20))
+	_add_box_rot(sts["wood"], pos + Vector3(0.0, 0.18, 0.0), -0.8, Vector3(0.16, 0.14, 0.72), Color(0.50, 0.32, 0.18))
 
 
 func _make_windmill_blades() -> Node3D:
 	var pivot := Node3D.new()
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_add_box(st, Vector3(0.0, 0.0, 0.0), Vector3(0.38, 0.38, 0.38), Color(0.36, 0.22, 0.12))
+	var sts := _new_sts()
+	_add_box(sts["wood"], Vector3(0.0, 0.0, 0.0), Vector3(0.38, 0.38, 0.38), Color(0.54, 0.36, 0.20))
 	for i in range(4):
 		var ang: float = float(i) * PI * 0.5
 		var xf := Transform3D(Basis(Vector3.BACK, ang), Vector3.ZERO)
-		_add_box_xf(st, xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 2.0, 0.0)), Vector3(0.18, 3.8, 0.12), Color(0.42, 0.28, 0.16))
-		_add_box_xf(st, xf * Transform3D(Basis.IDENTITY, Vector3(0.48, 2.2, 0.02)), Vector3(0.82, 2.6, 0.06), Color(0.92, 0.88, 0.76))
-	_attach_mesh(pivot, st, "BladesMesh")
+		_add_box_xf(sts["wood"], xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 2.0, 0.0)), Vector3(0.18, 3.8, 0.12), Color(0.62, 0.42, 0.24))
+		_add_box_xf(sts["cloth"], xf * Transform3D(Basis.IDENTITY, Vector3(0.48, 2.2, 0.02)), Vector3(0.82, 2.6, 0.06), Color(0.96, 0.92, 0.82))
+	_commit_sts(pivot, sts, "Blades")
 	return pivot
 
 
@@ -490,7 +509,7 @@ func _make_warm_light(pos: Vector3, range_m: float, energy: float) -> OmniLight3
 func _make_fire_fx(pos: Vector3) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	p.position = pos
-	p.amount = 10
+	p.amount = 12
 	p.lifetime = 0.9
 	p.direction = Vector3.UP
 	p.spread = 18.0
@@ -505,17 +524,6 @@ func _make_fire_fx(pos: Vector3) -> CPUParticles3D:
 	bm.material = mat
 	p.mesh = bm
 	return p
-
-
-func _attach_mesh(parent: Node3D, st: SurfaceTool, node_name: String) -> MeshInstance3D:
-	st.generate_normals()
-	var mi := MeshInstance3D.new()
-	mi.name = node_name
-	mi.mesh = st.commit()
-	mi.material_override = base_mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	parent.add_child(mi)
-	return mi
 
 
 func _add_box(st: SurfaceTool, center: Vector3, dims: Vector3, col_srgb: Color) -> void:
@@ -538,11 +546,14 @@ func _add_box_xf(st: SurfaceTool, xf: Transform3D, dims: Vector3, col_srgb: Colo
 	var v6 := xf * Vector3(h.x, h.y, h.z)
 	var v7 := xf * Vector3(-h.x, h.y, h.z)
 
-	_quad(st, v4, v5, v6, v7, c) # frente (+Z)
-	_quad(st, v1, v0, v3, v2, c) # trás (-Z)
-	_quad(st, v5, v1, v2, v6, c) # direita (+X)
-	_quad(st, v0, v4, v7, v3, c) # esquerda (-X)
-	_quad(st, v7, v6, v2, v3, c) # topo (+Y)
+	var ux: float = maxf(dims.x * 0.45, 0.35)
+	var uy: float = maxf(dims.y * 0.45, 0.35)
+	var uz: float = maxf(dims.z * 0.45, 0.35)
+	_quad_uv(st, v4, v5, v6, v7, c, ux, uy)
+	_quad_uv(st, v1, v0, v3, v2, c, ux, uy)
+	_quad_uv(st, v5, v1, v2, v6, c, uz, uy)
+	_quad_uv(st, v0, v4, v7, v3, c, uz, uy)
+	_quad_uv(st, v7, v6, v2, v3, c, ux, uz)
 
 
 func _add_gable_roof(st: SurfaceTool, base_center: Vector3, w: float, d: float, h: float, yaw: float, col_srgb: Color) -> void:
@@ -557,10 +568,10 @@ func _add_gable_roof(st: SurfaceTool, base_center: Vector3, w: float, d: float, 
 	var rf := xf * Vector3(0.0, h, hd)
 	var rb := xf * Vector3(0.0, h, -hd)
 
-	_quad(st, fl, rf, rb, bl, c)
-	_quad(st, fr, br, rb, rf, c)
-	_tri(st, fl, fr, rf, c)
-	_tri(st, br, bl, rb, c)
+	_quad_uv(st, fl, rf, rb, bl, c, d * 0.45, h * 0.7)
+	_quad_uv(st, fr, br, rb, rf, c, d * 0.45, h * 0.7)
+	_tri_uv(st, fl, fr, rf, Vector2(0.0, 1.0), Vector2(1.0, 1.0), Vector2(0.5, 0.0), c)
+	_tri_uv(st, br, bl, rb, Vector2(0.0, 1.0), Vector2(1.0, 1.0), Vector2(0.5, 0.0), c)
 
 
 func _add_pyramid(st: SurfaceTool, base_center: Vector3, half_w: float, h: float, col_srgb: Color) -> void:
@@ -570,10 +581,10 @@ func _add_pyramid(st: SurfaceTool, base_center: Vector3, half_w: float, h: float
 	var bl := base_center + Vector3(-half_w, 0.0, -half_w)
 	var br := base_center + Vector3(half_w, 0.0, -half_w)
 	var apex := base_center + Vector3(0.0, h, 0.0)
-	_tri(st, fl, fr, apex, c)
-	_tri(st, fr, br, apex, c)
-	_tri(st, br, bl, apex, c)
-	_tri(st, bl, fl, apex, c)
+	_tri_uv(st, fl, fr, apex, Vector2(0.0, 1.0), Vector2(1.4, 1.0), Vector2(0.7, 0.0), c)
+	_tri_uv(st, fr, br, apex, Vector2(0.0, 1.0), Vector2(1.4, 1.0), Vector2(0.7, 0.0), c)
+	_tri_uv(st, br, bl, apex, Vector2(0.0, 1.0), Vector2(1.4, 1.0), Vector2(0.7, 0.0), c)
+	_tri_uv(st, bl, fl, apex, Vector2(0.0, 1.0), Vector2(1.4, 1.0), Vector2(0.7, 0.0), c)
 
 
 func _add_pyramid_inv(st: SurfaceTool, base_center: Vector3, half_w: float, h: float, col_srgb: Color) -> void:
@@ -583,21 +594,24 @@ func _add_pyramid_inv(st: SurfaceTool, base_center: Vector3, half_w: float, h: f
 	var bl := base_center + Vector3(-half_w, 0.0, -half_w)
 	var br := base_center + Vector3(half_w, 0.0, -half_w)
 	var apex := base_center + Vector3(0.0, -h, 0.0)
-	_tri(st, fr, fl, apex, c)
-	_tri(st, br, fr, apex, c)
-	_tri(st, bl, br, apex, c)
-	_tri(st, fl, bl, apex, c)
+	_tri_uv(st, fr, fl, apex, Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(0.5, 1.0), c)
+	_tri_uv(st, br, fr, apex, Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(0.5, 1.0), c)
+	_tri_uv(st, bl, br, apex, Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(0.5, 1.0), c)
+	_tri_uv(st, fl, bl, apex, Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(0.5, 1.0), c)
 
 
-func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color) -> void:
-	_tri(st, a, b, c, col)
-	_tri(st, a, c, d, col)
+func _quad_uv(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color, u_s: float, v_s: float) -> void:
+	_tri_uv(st, a, b, c, Vector2(0.0, v_s), Vector2(u_s, v_s), Vector2(u_s, 0.0), col)
+	_tri_uv(st, a, c, d, Vector2(0.0, v_s), Vector2(u_s, 0.0), Vector2(0.0, 0.0), col)
 
 
-func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, col: Color) -> void:
+func _tri_uv(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, col: Color) -> void:
 	st.set_color(col)
+	st.set_uv(ua)
 	st.add_vertex(a)
 	st.set_color(col)
+	st.set_uv(ub)
 	st.add_vertex(b)
 	st.set_color(col)
+	st.set_uv(uc)
 	st.add_vertex(c)

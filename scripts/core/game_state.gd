@@ -14,12 +14,13 @@ const WORLDS_INDEX := "user://worlds/index.json"
 const DEFAULT_SETTINGS := {
 	"quality_preset": 3, # 0=Personalizado, 1=Ultra Leve, 2=Baixo, 3=Médio, 4=Alto, 5=Automático (DRS)
 	"dynamic_res_enabled": false,
-	"chunk_radius": 3,
+	"texture_quality": 2, # 0=Baixa, 1=Média, 2=Alta
+	"polygon_quality": 1, # 0=Baixa, 1=Média, 2=Alta
+	"chunk_radius": 4,
 	"render_scale": 1.0,
 	"max_fps_index": 1, # 0=30, 1=60, 2=Ilimitado
 	"msaa_index": 0,    # 0=Off, 1=2x, 2=4x
-	"shadows_enabled": true,
-	"grass_density": 1.0,
+	"grass_density": 0.90,
 	"grass_distance": 46.0,
 
 	"grass_physics_mode": 2,     # 0=Estática, 1=Leve, 2=Completa
@@ -28,15 +29,6 @@ const DEFAULT_SETTINGS := {
 	"wind_speed": 1.9,
 	"interaction_strength": 0.80,
 
-	"rays_enabled": true,
-	"rays_intensity": 0.55,
-	"rays_length": 0.72,
-	"rays_spread": 0.78,
-	"rays_density": 1.0,
-	"rays_color_index": 0,
-
-	"day_cycle_enabled": true,
-	"day_cycle_speed": 1.0,
 	"weather_enabled": true,
 	"weather_override": 0, # 0=Automático, 1=Limpo, 2=Nublado, 3=Chuva/Neve
 
@@ -101,64 +93,64 @@ func apply_quality_preset(preset_idx: int) -> void:
 	match clamped:
 		1: # Ultra Leve
 			settings["dynamic_res_enabled"] = false
+			settings["texture_quality"] = 0
+			settings["polygon_quality"] = 0
 			settings["chunk_radius"] = 2
 			settings["render_scale"] = 0.65
 			settings["max_fps_index"] = 0
 			settings["msaa_index"] = 0
-			settings["shadows_enabled"] = false
 			settings["grass_density"] = 0.35
 			settings["grass_distance"] = 26.0
 			settings["grass_physics_mode"] = 1
 			settings["grass_physics_hz_index"] = 3
-			settings["rays_enabled"] = false
 		2: # Baixo
 			settings["dynamic_res_enabled"] = false
-			settings["chunk_radius"] = 2
+			settings["texture_quality"] = 0
+			settings["polygon_quality"] = 0
+			settings["chunk_radius"] = 3
 			settings["render_scale"] = 0.80
 			settings["max_fps_index"] = 1
 			settings["msaa_index"] = 0
-			settings["shadows_enabled"] = false
 			settings["grass_density"] = 0.55
 			settings["grass_distance"] = 34.0
 			settings["grass_physics_mode"] = 1
 			settings["grass_physics_hz_index"] = 2
-			settings["rays_enabled"] = true
 		3: # Médio
 			settings["dynamic_res_enabled"] = false
-			settings["chunk_radius"] = 3
-			settings["render_scale"] = 1.0
-			settings["max_fps_index"] = 1
-			settings["msaa_index"] = 0
-			settings["shadows_enabled"] = true
-			settings["grass_density"] = 0.85
-			settings["grass_distance"] = 44.0
-			settings["grass_physics_mode"] = 2
-			settings["grass_physics_hz_index"] = 0
-			settings["rays_enabled"] = true
-		4: # Alto
-			settings["dynamic_res_enabled"] = false
+			settings["texture_quality"] = 1
+			settings["polygon_quality"] = 1
 			settings["chunk_radius"] = 4
 			settings["render_scale"] = 1.0
 			settings["max_fps_index"] = 1
-			settings["msaa_index"] = 1
-			settings["shadows_enabled"] = true
-			settings["grass_density"] = 1.0
-			settings["grass_distance"] = 58.0
+			settings["msaa_index"] = 0
+			settings["grass_density"] = 0.85
+			settings["grass_distance"] = 46.0
 			settings["grass_physics_mode"] = 2
 			settings["grass_physics_hz_index"] = 0
-			settings["rays_enabled"] = true
+		4: # Alto
+			settings["dynamic_res_enabled"] = false
+			settings["texture_quality"] = 2
+			settings["polygon_quality"] = 2
+			settings["chunk_radius"] = 6
+			settings["render_scale"] = 1.0
+			settings["max_fps_index"] = 1
+			settings["msaa_index"] = 1
+			settings["grass_density"] = 1.0
+			settings["grass_distance"] = 60.0
+			settings["grass_physics_mode"] = 2
+			settings["grass_physics_hz_index"] = 0
 		5: # Automático (DRS)
 			settings["dynamic_res_enabled"] = true
-			settings["chunk_radius"] = 3
-			settings["render_scale"] = 0.90
+			settings["texture_quality"] = 1
+			settings["polygon_quality"] = 1
+			settings["chunk_radius"] = 4
+			settings["render_scale"] = 0.92
 			settings["max_fps_index"] = 1
 			settings["msaa_index"] = 0
-			settings["shadows_enabled"] = true
 			settings["grass_density"] = 0.80
-			settings["grass_distance"] = 42.0
+			settings["grass_distance"] = 44.0
 			settings["grass_physics_mode"] = 2
 			settings["grass_physics_hz_index"] = 0
-			settings["rays_enabled"] = true
 		_:
 			pass
 	save_settings()

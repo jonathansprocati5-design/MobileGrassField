@@ -1,8 +1,11 @@
 shader_type spatial;
 render_mode cull_disabled, unshaded, world_vertex_coords;
 
-// Shader de grama ultra-otimizado para GPU mobile com suporte a cores por bioma via MultiMesh COLOR.
-// Iluminação solar, variação de cor e translucidez calculadas no vertex shader.
+// Shader de grama otimizado para GPU mobile com textura de veios da lâmina,
+// cores por bioma via MultiMesh COLOR e iluminação solar calculada no vertex shader.
+
+uniform sampler2D blade_tex : source_color, filter_linear_mipmap;
+uniform int texture_quality_level = 2;
 
 uniform vec3 sun_tint : source_color = vec3(1.0, 0.92, 0.74);
 uniform vec3 ambient_tint : source_color = vec3(0.42, 0.56, 0.62);
@@ -10,7 +13,6 @@ uniform vec3 translucency_color : source_color = vec3(0.95, 0.86, 0.34);
 uniform vec3 sun_direction = vec3(0.256, 0.38, -0.889);
 uniform float color_variation : hint_range(0.0, 0.35) = 0.10;
 
-// Modo de física da grama: 0 = Estática, 1 = Vento Leve, 2 = Completa (Vento + Rajadas + Interação)
 uniform int physics_mode = 2;
 uniform float sim_time = 0.0;
 uniform float wind_speed : hint_range(0.0, 6.0) = 1.9;
@@ -23,6 +25,7 @@ uniform float interaction_radius : hint_range(0.5, 6.0) = 2.5;
 uniform float interaction_strength : hint_range(0.0, 2.0) = 0.80;
 
 varying vec3 v_lit_color;
+varying vec2 v_uv;
 
 void vertex() {
 	float height = clamp(UV.y, 0.0, 1.0);
@@ -61,7 +64,6 @@ void vertex() {
 		}
 	}
 
-	// Cor da instância do bioma (já linearizada via MultiMesh.set_instance_color).
 	vec3 tip_col = COLOR.rgb;
 	vec3 root_col = tip_col * vec3(0.34, 0.42, 0.34);
 	float patch_n = sin(VERTEX.x * 0.15) * cos(VERTEX.z * 0.17) * 0.5 + 0.5;
@@ -79,8 +81,14 @@ void vertex() {
 	vec3 translucency = translucency_color * (back_light * back_light * height * 0.34);
 
 	v_lit_color = albedo * light_col + translucency;
+	v_uv = vec2(UV.x, 1.0 - UV.y);
 }
 
 void fragment() {
-	ALBEDO = v_lit_color;
+	vec3 col = v_lit_color;
+	if (texture_quality_level >= 1) {
+		vec3 bt = texture(blade_tex, v_uv).rgb;
+		col *= mix(vec3(1.0), bt * 1.18, 0.48);
+	}
+	ALBEDO = col;
 }

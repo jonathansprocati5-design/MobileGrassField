@@ -22,9 +22,8 @@ var _update_accum: float = 0.0
 func _ready() -> void:
 	if world_environment != null and world_environment.environment != null and world_environment.environment.sky != null:
 		_sky_mat = world_environment.environment.sky.sky_material as ShaderMaterial
-	if GameState != null:
-		cycle_enabled = bool(GameState.settings.get("day_cycle_enabled", true))
-		cycle_speed = float(GameState.settings.get("day_cycle_speed", 1.0))
+	cycle_enabled = true
+	cycle_speed = 1.0
 	_apply_lighting()
 
 

@@ -1,22 +1,24 @@
 class_name WorldManager
 extends Node3D
 
-## Gerencia streaming infinito de chunks com WorkerThreadPool, Floating Origin,
-## frustum culling, LOD de grama/árvores/sombras, colisões (árvores, pedras, estruturas),
-## pontes caminháveis, coleta de recursos e sincronia de física/vento/noite.
+## Gerencia streaming infinito de chunks com WorkerThreadPool (até 8 chunks de raio!),
+## Floating Origin, texturas dinâmicas via TextureLibrary, 3 níveis de polígonos,
+## frustum culling, LODs, colisões, pontes, coleta e copas para folhas caindo.
 
 signal world_regenerated(seed_text: String, seed_int: int, spawn_pos_local: Vector3)
 signal origin_shifted(shift_delta: Vector3)
 signal chunk_loaded(chunk_node: WorldChunk)
 signal chunk_unloaded(coord: Vector2i)
+signal polygon_quality_changed(tier: int)
 
 const FLOATING_ORIGIN_THRESHOLD: float = 1600.0
-const MAX_PARALLEL_TASKS: int = 2
+const MAX_PARALLEL_TASKS: int = 3
 
 @export var plain_material: ShaderMaterial
 @export var water_material: ShaderMaterial
 @export var grass_material: ShaderMaterial
 @export var tree_material: ShaderMaterial
+@export var flora_material: ShaderMaterial
 @export var rock_material: Material
 
 @export var explorer_node: Node3D
@@ -24,7 +26,7 @@ const MAX_PARALLEL_TASKS: int = 2
 @export var world_environment: WorldEnvironment
 
 @export var initial_seed: String = "2026"
-@export_range(2, 5, 1) var chunk_render_radius: int = 3
+@export_range(2, 8, 1) var chunk_render_radius: int = 4
 @export_range(200, 1400, 50) var grass_tufts_per_chunk: int = 1050
 @export_range(18.0, 90.0, 2.0) var max_grass_distance: float = 46.0
 @export var is_menu_preview: bool = false
@@ -44,18 +46,17 @@ var _build_queue: Array[Vector2i] = []
 var _last_center_chunk := Vector2i(999999, 999999)
 var _spawn_xz := Vector2.ZERO
 
-# WorkerThreadPool state
 var _mutex := Mutex.new()
 var _active_tasks: Array[int] = []
 var _in_flight_coords: Dictionary = {}
 var _completed_data: Array[Dictionary] = []
 var _generation_id: int = 0
 
-# Extra colliders / bridges from player-built structures
 var _player_colliders: Array[Dictionary] = []
 var _player_bridges: Array[Dictionary] = []
 
-var _grass_density_scale: float = 1.0
+var _polygon_quality: int = 1
+var _grass_density_scale: float = 0.90
 var _shadows_enabled: bool = true
 var _physics_mode: int = 2
 var _physics_rate_hz: float = 0.0
@@ -70,10 +71,18 @@ var _night_factor: float = 0.0
 
 
 func _ready() -> void:
+	if GameState != null:
+		_polygon_quality = clampi(int(GameState.settings.get("polygon_quality", 1)), 0, 2)
+
 	_generator = WorldGenerator.new()
-	_meshes = WorldMeshes.new()
+	_meshes = WorldMeshes.new(_polygon_quality)
 	_struct_meshes = StructureMeshes.new()
 	_ensure_materials()
+	_apply_textures_to_materials()
+
+	if TextureLibrary != null:
+		TextureLibrary.textures_updated.connect(_on_textures_updated)
+
 	var boot_seed: String = initial_seed
 	var boot_pos: Variant = null
 	if not is_menu_preview and GameState != null:
@@ -103,7 +112,10 @@ func _ensure_materials() -> void:
 	if tree_material == null:
 		tree_material = ShaderMaterial.new()
 		tree_material.shader = load("res://shaders/stylized_tree.gdshader") as Shader
-	if rock_material == null:
+	if flora_material == null:
+		flora_material = ShaderMaterial.new()
+		flora_material.shader = load("res://shaders/stylized_flora.gdshader") as Shader
+	if rock_material == null or not (rock_material is StandardMaterial3D):
 		var rm := StandardMaterial3D.new()
 		rm.vertex_color_use_as_albedo = true
 		rm.roughness = 0.94
@@ -115,8 +127,50 @@ func _ensure_materials() -> void:
 		"water": water_material,
 		"grass": grass_material,
 		"tree": tree_material,
+		"flora": flora_material,
 		"rock": rock_material
 	}
+
+
+func _on_textures_updated(_tier: int) -> void:
+	_apply_textures_to_materials()
+
+
+func _apply_textures_to_materials() -> void:
+	if TextureLibrary == null:
+		return
+	var q: int = TextureLibrary.get_quality()
+
+	if plain_material != null:
+		plain_material.set_shader_parameter("tex_grass", TextureLibrary.get_tex("terrain_grass"))
+		plain_material.set_shader_parameter("tex_sand", TextureLibrary.get_tex("terrain_sand"))
+		plain_material.set_shader_parameter("tex_rock", TextureLibrary.get_tex("terrain_rock"))
+		plain_material.set_shader_parameter("tex_snow", TextureLibrary.get_tex("terrain_snow"))
+		plain_material.set_shader_parameter("texture_quality_level", q)
+
+	if tree_material != null:
+		tree_material.set_shader_parameter("bark_tex", TextureLibrary.get_tex("bark"))
+		tree_material.set_shader_parameter("leaf_tex", TextureLibrary.get_tex("leaf_card"))
+		tree_material.set_shader_parameter("pine_tex", TextureLibrary.get_tex("pine_needle_card"))
+		tree_material.set_shader_parameter("palm_tex", TextureLibrary.get_tex("palm_frond_card"))
+		tree_material.set_shader_parameter("texture_quality_level", q)
+
+	if flora_material != null:
+		flora_material.set_shader_parameter("leaf_tex", TextureLibrary.get_tex("leaf_card"))
+
+	if grass_material != null:
+		grass_material.set_shader_parameter("blade_tex", TextureLibrary.get_tex("grass_blade"))
+		grass_material.set_shader_parameter("texture_quality_level", q)
+
+	if water_material != null:
+		water_material.set_shader_parameter("water_normal_tex", TextureLibrary.get_tex("water_normal"))
+		water_material.set_shader_parameter("texture_quality_level", q)
+
+	if rock_material is StandardMaterial3D:
+		(rock_material as StandardMaterial3D).albedo_texture = TextureLibrary.get_tex("terrain_rock")
+
+	if _struct_meshes != null:
+		_struct_meshes.apply_textures()
 
 
 func get_meshes() -> WorldMeshes:
@@ -125,6 +179,69 @@ func get_meshes() -> WorldMeshes:
 
 func get_structure_meshes() -> StructureMeshes:
 	return _struct_meshes
+
+
+func get_polygon_quality() -> int:
+	return _polygon_quality
+
+
+func get_effective_wind_strength() -> float:
+	return clampf(_wind_strength * _wind_multiplier, 0.0, 0.9)
+
+
+func get_wind_speed() -> float:
+	return _wind_speed
+
+
+func _get_grid_resolutions() -> Vector2i:
+	match _polygon_quality:
+		0:
+			return Vector2i(8, 6)
+		2:
+			return Vector2i(22, 14)
+		_:
+			return Vector2i(14, 10)
+
+
+func set_polygon_quality(tier: int) -> void:
+	var clamped: int = clampi(tier, 0, 2)
+	if clamped == _polygon_quality:
+		return
+	_polygon_quality = clamped
+	_meshes.rebuild_for_polygon_quality(_polygon_quality)
+	_rebuild_loaded_chunks_in_place()
+	polygon_quality_changed.emit(_polygon_quality)
+
+
+func _rebuild_loaded_chunks_in_place() -> void:
+	_wait_all_tasks()
+	_generation_id += 1
+	for key in _loaded_chunks.keys():
+		var chunk_node: WorldChunk = _loaded_chunks[key]
+		if is_instance_valid(chunk_node):
+			chunk_node.queue_free()
+	_loaded_chunks.clear()
+	_build_queue.clear()
+	_in_flight_coords.clear()
+	_mutex.lock()
+	_completed_data.clear()
+	_mutex.unlock()
+	loaded_chunk_count = 0
+	visible_chunk_count = 0
+
+	var focus_w: Vector3 = local_to_world(_get_focus_position_local())
+	var center_chunk: Vector2i = _world_to_chunk(focus_w.x, focus_w.z)
+	_last_center_chunk = center_chunk
+
+	var res: Vector2i = _get_grid_resolutions()
+	var harvested_snap: Dictionary = _get_harvested_snapshot()
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var c := Vector2i(center_chunk.x + dx, center_chunk.y + dz)
+			var data: Dictionary = WorldChunk.compute_chunk_data(c, _generator, _spawn_xz, grass_tufts_per_chunk, harvested_snap, res.x, res.y)
+			_instantiate_chunk_data(data, harvested_snap)
+
+	_refresh_chunk_window(center_chunk)
 
 
 func local_to_world(local_pos: Vector3) -> Vector3:
@@ -168,7 +285,6 @@ func set_seed_and_rebuild(raw_seed: String, teleport_explorer: bool = true, cust
 	if custom_spawn_world is Vector3:
 		target_world = custom_spawn_world
 
-	# Centraliza floating origin caso carregue um save distante.
 	var snap_x: float = floor(target_world.x / WorldGenerator.CHUNK_SIZE) * WorldGenerator.CHUNK_SIZE
 	var snap_z: float = floor(target_world.z / WorldGenerator.CHUNK_SIZE) * WorldGenerator.CHUNK_SIZE
 	if absf(snap_x) > FLOATING_ORIGIN_THRESHOLD or absf(snap_z) > FLOATING_ORIGIN_THRESHOLD:
@@ -178,12 +294,12 @@ func set_seed_and_rebuild(raw_seed: String, teleport_explorer: bool = true, cust
 	var center_chunk: Vector2i = _world_to_chunk(target_world.x, target_world.z)
 	_last_center_chunk = center_chunk
 
-	# Constrói imediatamente a área 3x3 ao redor do jogador.
+	var res: Vector2i = _get_grid_resolutions()
 	var harvested_snap: Dictionary = _get_harvested_snapshot()
 	for dz in range(-1, 2):
 		for dx in range(-1, 2):
 			var c := Vector2i(center_chunk.x + dx, center_chunk.y + dz)
-			var data: Dictionary = WorldChunk.compute_chunk_data(c, _generator, _spawn_xz, grass_tufts_per_chunk, harvested_snap)
+			var data: Dictionary = WorldChunk.compute_chunk_data(c, _generator, _spawn_xz, grass_tufts_per_chunk, harvested_snap, res.x, res.y)
 			_instantiate_chunk_data(data, harvested_snap)
 
 	_refresh_chunk_window(center_chunk)
@@ -214,24 +330,27 @@ func _process(delta: float) -> void:
 		_last_center_chunk = center_chunk
 		_refresh_chunk_window(center_chunk)
 
-	# Dispara até 2 tasks de geração em paralelo no WorkerThreadPool.
 	while _active_tasks.size() < MAX_PARALLEL_TASKS and not _build_queue.is_empty():
 		var next_coord: Vector2i = _build_queue.pop_front()
 		if _loaded_chunks.has(next_coord) or _in_flight_coords.has(next_coord):
 			continue
 		_dispatch_chunk_task(next_coord)
 
-	# Aplica no máximo 1 chunk pronto por frame na thread principal.
-	var ready_data: Dictionary = {}
-	_mutex.lock()
-	if not _completed_data.is_empty():
-		ready_data = _completed_data.pop_front()
-	_mutex.unlock()
-	if not ready_data.is_empty() and int(ready_data.get("_gen_id", -1)) == _generation_id:
-		var coord: Vector2i = ready_data["coord"]
-		_in_flight_coords.erase(coord)
-		if not _loaded_chunks.has(coord):
-			_instantiate_chunk_data(ready_data, _get_harvested_snapshot())
+	# Quando o alcance é alto (até 8 chunks), aplica até 2 chunks prontos por frame se houver fila.
+	var max_apply: int = 2 if _completed_data.size() > 6 else 1
+	for _a in range(max_apply):
+		var ready_data: Dictionary = {}
+		_mutex.lock()
+		if not _completed_data.is_empty():
+			ready_data = _completed_data.pop_front()
+		_mutex.unlock()
+		if ready_data.is_empty():
+			break
+		if int(ready_data.get("_gen_id", -1)) == _generation_id:
+			var coord: Vector2i = ready_data["coord"]
+			_in_flight_coords.erase(coord)
+			if not _loaded_chunks.has(coord):
+				_instantiate_chunk_data(ready_data, _get_harvested_snapshot())
 
 	_update_culling_lod_and_anim(delta)
 	_update_physics_uniforms(delta)
@@ -243,10 +362,11 @@ func _dispatch_chunk_task(coord: Vector2i) -> void:
 	var grass_max: int = grass_tufts_per_chunk
 	var harv_snap: Dictionary = _get_harvested_snapshot()
 	var gen_id_copy: int = _generation_id
+	var res: Vector2i = _get_grid_resolutions()
 
 	_in_flight_coords[coord] = true
 	var tid: int = WorkerThreadPool.add_task(func() -> void:
-		var data: Dictionary = WorldChunk.compute_chunk_data(coord, gen_ref, spawn_copy, grass_max, harv_snap)
+		var data: Dictionary = WorldChunk.compute_chunk_data(coord, gen_ref, spawn_copy, grass_max, harv_snap, res.x, res.y)
 		data["_gen_id"] = gen_id_copy
 		_mutex.lock()
 		_completed_data.append(data)
@@ -403,16 +523,18 @@ func _push_sim_time(t: float) -> void:
 		grass_material.set_shader_parameter("sim_time", t)
 	if tree_material != null:
 		tree_material.set_shader_parameter("sim_time", t)
+	if flora_material != null:
+		flora_material.set_shader_parameter("sim_time", t)
 
 
 func _update_fog_and_camera() -> void:
 	var max_world_dist: float = float(chunk_render_radius) * WorldGenerator.CHUNK_SIZE
 	if world_environment != null and world_environment.environment != null:
 		var env: Environment = world_environment.environment
-		env.fog_depth_begin = maxf(max_world_dist * 0.56, 30.0)
-		env.fog_depth_end = maxf(max_world_dist + 18.0, 74.0)
+		env.fog_depth_begin = maxf(max_world_dist * 0.56, 32.0)
+		env.fog_depth_end = maxf(max_world_dist + 22.0, 80.0)
 	if camera != null:
-		camera.far = maxf(max_world_dist + 42.0, 114.0)
+		camera.far = maxf(max_world_dist + 48.0, 124.0)
 
 
 func _get_focus_position_local() -> Vector3:
@@ -437,6 +559,28 @@ func _get_harvested_snapshot() -> Dictionary:
 	if raw is Dictionary:
 		return raw.duplicate()
 	return {}
+
+
+func get_nearby_tree_canopies(local_pos: Vector3, max_dist: float = 30.0) -> Array[Dictionary]:
+	var wp: Vector3 = local_to_world(local_pos)
+	var center: Vector2i = _world_to_chunk(wp.x, wp.z)
+	var out: Array[Dictionary] = []
+	var d_sq_max: float = max_dist * max_dist
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var c := Vector2i(center.x + dx, center.y + dz)
+			if not _loaded_chunks.has(c):
+				continue
+			var chunk: WorldChunk = _loaded_chunks[c]
+			if not is_instance_valid(chunk):
+				continue
+			for cp in chunk.tree_canopies:
+				var cpos: Vector3 = cp["world_pos"]
+				var ddx: float = cpos.x - wp.x
+				var ddz: float = cpos.z - wp.z
+				if ddx * ddx + ddz * ddz <= d_sq_max:
+					out.append(cp)
+	return out
 
 
 func get_height_at(local_x: float, local_z: float) -> float:
@@ -628,7 +772,7 @@ func get_generator() -> WorldGenerator:
 
 
 func set_chunk_render_radius(radius: int) -> void:
-	var clamped: int = clampi(radius, 2, 5)
+	var clamped: int = clampi(radius, 2, 8)
 	if clamped == chunk_render_radius:
 		return
 	chunk_render_radius = clamped
@@ -656,6 +800,8 @@ func set_wind_multiplier(mult: float) -> void:
 		grass_material.set_shader_parameter("wind_strength", eff)
 	if tree_material != null:
 		tree_material.set_shader_parameter("wind_strength", eff)
+	if flora_material != null:
+		flora_material.set_shader_parameter("wind_strength", eff)
 
 
 func set_night_factor(night_t: float) -> void:
@@ -687,3 +833,8 @@ func apply_physics_settings(
 		tree_material.set_shader_parameter("physics_mode", _physics_mode)
 		tree_material.set_shader_parameter("wind_strength", eff_wind)
 		tree_material.set_shader_parameter("wind_speed", _wind_speed)
+
+	if flora_material != null:
+		flora_material.set_shader_parameter("physics_mode", _physics_mode)
+		flora_material.set_shader_parameter("wind_strength", eff_wind)
+		flora_material.set_shader_parameter("wind_speed", _wind_speed)

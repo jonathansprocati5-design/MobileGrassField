@@ -115,6 +115,11 @@ func set_third_person(enabled: bool) -> void:
 	camera_mode_changed.emit(is_third_person)
 
 
+func set_polygon_quality(tier: int) -> void:
+	if _avatar != null:
+		_avatar.set_polygon_quality(tier)
+
+
 func toggle_camera_mode() -> void:
 	set_third_person(not is_third_person)
 

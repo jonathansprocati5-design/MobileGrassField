@@ -1,12 +1,13 @@
-[gd_scene load_steps=15 format=3]
+[gd_scene load_steps=17 format=3]
 
 [ext_resource type="Shader" path="res://shaders/stylized_sky.gdshader" id="1_sky_shader"]
 [ext_resource type="Shader" path="res://shaders/stylized_plain.gdshader" id="2_plain_shader"]
 [ext_resource type="Shader" path="res://shaders/stylized_water.gdshader" id="3_water_shader"]
 [ext_resource type="Shader" path="res://shaders/stylized_grass.gdshader" id="4_grass_shader"]
 [ext_resource type="Shader" path="res://shaders/stylized_tree.gdshader" id="5_tree_shader"]
-[ext_resource type="Script" path="res://scripts/world/world_manager.gd" id="6_wm"]
-[ext_resource type="Script" path="res://scripts/ui/main_menu.gd" id="7_menu"]
+[ext_resource type="Shader" path="res://shaders/stylized_flora.gdshader" id="6_flora_shader"]
+[ext_resource type="Script" path="res://scripts/world/world_manager.gd" id="7_wm"]
+[ext_resource type="Script" path="res://scripts/ui/main_menu.gd" id="8_menu"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_sky"]
 shader = ExtResource("1_sky_shader")
@@ -47,8 +48,11 @@ shader_parameter/sun_direction = Vector3(0.256, 0.38, -0.889)
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_tree"]
 shader = ExtResource("5_tree_shader")
 
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_flora"]
+shader = ExtResource("6_flora_shader")
+
 [node name="MainMenu" type="Node3D" node_paths=PackedStringArray("preview_world", "preview_camera")]
-script = ExtResource("7_menu")
+script = ExtResource("8_menu")
 preview_world = NodePath("PreviewWorld")
 preview_camera = NodePath("PreviewCamera")
 
@@ -67,11 +71,12 @@ directional_shadow_mode = 0
 directional_shadow_max_distance = 40.0
 
 [node name="PreviewWorld" type="Node3D" parent="." node_paths=PackedStringArray("camera", "world_environment")]
-script = ExtResource("6_wm")
+script = ExtResource("7_wm")
 plain_material = SubResource("ShaderMaterial_plain")
 water_material = SubResource("ShaderMaterial_water")
 grass_material = SubResource("ShaderMaterial_grass")
 tree_material = SubResource("ShaderMaterial_tree")
+flora_material = SubResource("ShaderMaterial_flora")
 camera = NodePath("../PreviewCamera")
 world_environment = NodePath("../WorldEnvironment")
 initial_seed = "2026"
@@ -85,4 +90,4 @@ position = Vector3(26, 12, 0)
 current = true
 fov = 60.0
 near = 0.2
-far = 110.0
+far = 124.0

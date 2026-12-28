@@ -1,9 +1,10 @@
 class_name SettingsMenu
 extends Control
 
-## Menu completo de Pausa e Configurações em abas, responsivo para telas de celular.
-## Persiste tudo via GameState (user://settings.cfg), suporta Presets, DRS (Escala Dinâmica),
-## Ciclo Dia/Noite, Clima, Controles/Canhoto, Áudio e Personalização do Personagem.
+## Menu de Pausa e Configurações em abas para celular.
+## Permite ajustar Qualidade de Texturas, Quantidade de Polígonos, Alcance de Chunks (2–8),
+## Resolução/DRS, Física da Grama, Clima, Controles, Áudio e Personagem.
+## A iluminação do sol, sombras, raios solares e ciclo dia/noite permanecem travados no padrão calibrado.
 
 signal menu_state_changed(is_open: bool)
 signal save_world_requested
@@ -20,28 +21,21 @@ signal closed_standalone
 @export var look_area: TouchLookArea
 @export var standalone_menu_mode: bool = false
 
-const RAY_COLOR_PRESETS: Array[Color] = [
-	Color(1.0, 0.85, 0.52),
-	Color(1.0, 0.72, 0.36),
-	Color(1.0, 0.96, 0.86),
-	Color(1.0, 0.56, 0.34),
-]
-
 var _backdrop: ColorRect
 var _panel: PanelContainer
 var _is_open: bool = false
 var _syncing: bool = false
 var _drs_timer: float = 0.0
 
-# Controles
 var _ctrl_seed_input: LineEdit
-var _ctrl_chunk_radius: HSlider
 var _ctrl_preset: OptionButton
+var _ctrl_tex_quality: OptionButton
+var _ctrl_poly_quality: OptionButton
+var _ctrl_chunk_radius: HSlider
 var _ctrl_drs: CheckButton
 var _ctrl_render_scale: HSlider
 var _ctrl_max_fps: OptionButton
 var _ctrl_msaa: OptionButton
-var _ctrl_shadows: CheckButton
 var _ctrl_grass_density: HSlider
 var _ctrl_grass_distance: HSlider
 
@@ -50,14 +44,6 @@ var _ctrl_phys_hz: OptionButton
 var _ctrl_wind_strength: HSlider
 var _ctrl_wind_speed: HSlider
 var _ctrl_interaction: HSlider
-var _ctrl_rays_enabled: CheckButton
-var _ctrl_rays_intensity: HSlider
-var _ctrl_rays_length: HSlider
-var _ctrl_rays_spread: HSlider
-var _ctrl_rays_density: HSlider
-var _ctrl_rays_color: OptionButton
-var _ctrl_day_cycle: CheckButton
-var _ctrl_day_speed: HSlider
 var _ctrl_weather_on: CheckButton
 var _ctrl_weather_mode: OptionButton
 
@@ -275,10 +261,6 @@ func _build_tab_world(tabs: TabContainer) -> void:
 	rand_btn.pressed.connect(_on_random_seed_pressed)
 	seed_row.add_child(rand_btn)
 
-	_ctrl_chunk_radius = _add_slider(c, "Alcance de Chunks", 2.0, 5.0, 1.0,
-		func(v: float) -> String: return "%d chunks" % int(round(v)),
-		func(v: float) -> void: _set_cfg("chunk_radius", int(round(v))))
-
 	var menu_btn := Button.new()
 	menu_btn.text = "🏠 Salvar e Voltar ao Menu Principal"
 	menu_btn.custom_minimum_size = Vector2(0, 44)
@@ -302,6 +284,16 @@ func _build_tab_graphics(tabs: TabContainer) -> void:
 			else:
 				_set_cfg("quality_preset", 0))
 
+	_add_header(c, "Texturas & Geometria")
+	_ctrl_tex_quality = _add_option(c, "Qualidade de Texturas", ["Baixa (64px)", "Média (128px)", "Alta (256px)"],
+		func(idx: int) -> void: _set_cfg("texture_quality", idx))
+	_ctrl_poly_quality = _add_option(c, "Quantidade de Polígonos", ["Baixa (Leve)", "Média (Padrão)", "Alta (Detalhada)"],
+		func(idx: int) -> void: _set_cfg("polygon_quality", idx))
+	_ctrl_chunk_radius = _add_slider(c, "Alcance de Chunks", 2.0, 8.0, 1.0,
+		func(v: float) -> String: return "%d chunks" % int(round(v)),
+		func(v: float) -> void: _set_cfg("chunk_radius", int(round(v))))
+
+	_add_header(c, "Resolução & Desempenho")
 	_ctrl_drs = _add_toggle(c, "Escala Dinâmica (DRS)", func(on: bool) -> void: _set_cfg("dynamic_res_enabled", on))
 	_ctrl_render_scale = _add_slider(c, "Escala de Resolução 3D", 0.50, 1.25, 0.05,
 		func(v: float) -> String: return "%d%%" % int(round(v * 100.0)),
@@ -310,7 +302,6 @@ func _build_tab_graphics(tabs: TabContainer) -> void:
 		func(idx: int) -> void: _set_cfg("max_fps_index", idx))
 	_ctrl_msaa = _add_option(c, "Suavização (MSAA 3D)", ["Desligado", "2x (Leve)", "4x (Alto)"],
 		func(idx: int) -> void: _set_cfg("msaa_index", idx))
-	_ctrl_shadows = _add_toggle(c, "Sombras do Sol", func(on: bool) -> void: _set_cfg("shadows_enabled", on))
 	_ctrl_grass_density = _add_slider(c, "Densidade de Grama", 0.25, 1.00, 0.05,
 		func(v: float) -> String: return "%d%%" % int(round(v * 100.0)),
 		func(v: float) -> void: _set_cfg("grass_density", v))
@@ -336,41 +327,7 @@ func _build_tab_physics_env(tabs: TabContainer) -> void:
 		func(v: float) -> String: return "%d%%" % int(round(v * 100.0)),
 		func(v: float) -> void: _set_cfg("interaction_strength", v))
 
-	_add_header(c, "Raios de Sol")
-	_ctrl_rays_enabled = _add_toggle(c, "Ativar Raios de Sol", func(on: bool) -> void: _set_cfg("rays_enabled", on))
-	_ctrl_rays_intensity = _add_slider(c, "Intensidade", 0.0, 2.0, 0.05,
-		func(v: float) -> String: return "%d%%" % int(round(v * 100.0)),
-		func(v: float) -> void: _set_cfg("rays_intensity", v))
-	_ctrl_rays_length = _add_slider(c, "Comprimento", 0.25, 1.50, 0.05,
-		func(v: float) -> String: return "%.2f" % v,
-		func(v: float) -> void: _set_cfg("rays_length", v))
-	_ctrl_rays_spread = _add_slider(c, "Abertura", 0.30, 1.50, 0.05,
-		func(v: float) -> String: return "%.2f" % v,
-		func(v: float) -> void: _set_cfg("rays_spread", v))
-	_ctrl_rays_density = _add_slider(c, "Densidade", 0.40, 2.20, 0.10,
-		func(v: float) -> String: return "%.1f" % v,
-		func(v: float) -> void: _set_cfg("rays_density", v))
-	_ctrl_rays_color = _add_option(c, "Tonalidade", ["Dourado", "Solar Quente", "Neutro", "Pôr do Sol"],
-		func(idx: int) -> void: _set_cfg("rays_color_index", idx))
-
-	_add_header(c, "Ciclo Dia/Noite & Clima")
-	_ctrl_day_cycle = _add_toggle(c, "Ciclo Dia/Noite Automático", func(on: bool) -> void: _set_cfg("day_cycle_enabled", on))
-	_ctrl_day_speed = _add_slider(c, "Velocidade do Dia", 0.2, 6.0, 0.2,
-		func(v: float) -> String: return "%.1fx" % v,
-		func(v: float) -> void: _set_cfg("day_cycle_speed", v))
-
-	if day_night != null:
-		var q_row := HBoxContainer.new()
-		q_row.add_theme_constant_override("separation", 6)
-		c.add_child(q_row)
-		for entry in [["🌅 06h", 0.26], ["☀ 12h", 0.50], ["🌇 18h", 0.74], ["🌙 00h", 0.02]]:
-			var b := Button.new()
-			b.text = str(entry[0])
-			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			var t_val: float = float(entry[1])
-			b.pressed.connect(func() -> void: day_night.set_time_of_day(t_val))
-			q_row.add_child(b)
-
+	_add_header(c, "Clima")
 	_ctrl_weather_on = _add_toggle(c, "Clima Dinâmico", func(on: bool) -> void: _set_cfg("weather_enabled", on))
 	_ctrl_weather_mode = _add_option(c, "Estado do Clima", ["Automático", "Limpo", "Nublado", "Chuva / Neve"],
 		func(idx: int) -> void: _set_cfg("weather_override", idx))
@@ -430,14 +387,15 @@ func _sync_controls_from_state() -> void:
 		return
 	_syncing = true
 	var s: Dictionary = GameState.settings
-	if _ctrl_chunk_radius != null: _ctrl_chunk_radius.value = float(s.get("chunk_radius", 3))
 	_ctrl_preset.selected = clampi(int(s.get("quality_preset", 3)), 0, 5)
+	_ctrl_tex_quality.selected = clampi(int(s.get("texture_quality", 2)), 0, 2)
+	_ctrl_poly_quality.selected = clampi(int(s.get("polygon_quality", 1)), 0, 2)
+	_ctrl_chunk_radius.value = clampf(float(s.get("chunk_radius", 4)), 2.0, 8.0)
 	_ctrl_drs.button_pressed = bool(s.get("dynamic_res_enabled", false))
 	_ctrl_render_scale.value = float(s.get("render_scale", 1.0))
 	_ctrl_max_fps.selected = int(s.get("max_fps_index", 1))
 	_ctrl_msaa.selected = int(s.get("msaa_index", 0))
-	_ctrl_shadows.button_pressed = bool(s.get("shadows_enabled", true))
-	_ctrl_grass_density.value = float(s.get("grass_density", 1.0))
+	_ctrl_grass_density.value = float(s.get("grass_density", 0.90))
 	_ctrl_grass_distance.value = float(s.get("grass_distance", 46.0))
 
 	_ctrl_phys_mode.selected = int(s.get("grass_physics_mode", 2))
@@ -445,16 +403,6 @@ func _sync_controls_from_state() -> void:
 	_ctrl_wind_strength.value = float(s.get("wind_strength", 0.22))
 	_ctrl_wind_speed.value = float(s.get("wind_speed", 1.9))
 	_ctrl_interaction.value = float(s.get("interaction_strength", 0.80))
-
-	_ctrl_rays_enabled.button_pressed = bool(s.get("rays_enabled", true))
-	_ctrl_rays_intensity.value = float(s.get("rays_intensity", 0.55))
-	_ctrl_rays_length.value = float(s.get("rays_length", 0.72))
-	_ctrl_rays_spread.value = float(s.get("rays_spread", 0.78))
-	_ctrl_rays_density.value = float(s.get("rays_density", 1.0))
-	_ctrl_rays_color.selected = int(s.get("rays_color_index", 0))
-
-	_ctrl_day_cycle.button_pressed = bool(s.get("day_cycle_enabled", true))
-	_ctrl_day_speed.value = float(s.get("day_cycle_speed", 1.0))
 	_ctrl_weather_on.button_pressed = bool(s.get("weather_enabled", true))
 	_ctrl_weather_mode.selected = int(s.get("weather_override", 0))
 
@@ -492,15 +440,22 @@ func _apply_all_to_engine() -> void:
 		1: Engine.max_fps = 60
 		_: Engine.max_fps = 0
 
-	var shadows_on: bool = bool(s.get("shadows_enabled", true))
+	var tex_q: int = clampi(int(s.get("texture_quality", 2)), 0, 2)
+	if TextureLibrary != null:
+		TextureLibrary.set_quality(tex_q)
+
+	var poly_q: int = clampi(int(s.get("polygon_quality", 1)), 0, 2)
+
+	# Iluminação do sol e sombras permanecem sempre no padrão calibrado.
 	if sun_light != null:
-		sun_light.shadow_enabled = shadows_on
+		sun_light.shadow_enabled = true
 
 	if world_manager != null and not standalone_menu_mode:
-		world_manager.set_chunk_render_radius(int(s.get("chunk_radius", 3)))
-		world_manager.set_grass_density_scale(float(s.get("grass_density", 1.0)))
+		world_manager.set_chunk_render_radius(int(s.get("chunk_radius", 4)))
+		world_manager.set_grass_density_scale(float(s.get("grass_density", 0.90)))
 		world_manager.set_grass_render_distance(float(s.get("grass_distance", 46.0)))
-		world_manager.set_shadows_enabled(shadows_on)
+		world_manager.set_shadows_enabled(true)
+		world_manager.set_polygon_quality(poly_q)
 
 		var hz: float = 0.0
 		match int(s.get("grass_physics_hz_index", 0)):
@@ -515,19 +470,9 @@ func _apply_all_to_engine() -> void:
 			float(s.get("interaction_strength", 0.80))
 		)
 
-	if sun_rays != null:
-		var c_idx: int = clampi(int(s.get("rays_color_index", 0)), 0, RAY_COLOR_PRESETS.size() - 1)
-		sun_rays.apply_ray_settings(
-			bool(s.get("rays_enabled", true)),
-			float(s.get("rays_intensity", 0.55)),
-			float(s.get("rays_length", 0.72)),
-			float(s.get("rays_spread", 0.78)),
-			float(s.get("rays_density", 1.0)),
-			RAY_COLOR_PRESETS[c_idx]
-		)
+	if explorer != null:
+		explorer.set_polygon_quality(poly_q)
 
-	if day_night != null:
-		day_night.apply_cycle_settings(bool(s.get("day_cycle_enabled", true)), float(s.get("day_cycle_speed", 1.0)))
 	if weather != null:
 		weather.apply_weather_settings(bool(s.get("weather_enabled", true)), int(s.get("weather_override", 0)))
 

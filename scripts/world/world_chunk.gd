@@ -3,11 +3,9 @@ extends Node3D
 
 ## Representa um chunk quadrado de terreno infinito (24x24 m).
 ## Separa cálculo matemático puro em CPU (thread-safe para WorkerThreadPool) da montagem SceneTree.
-## Inclui cache de grade de altura/clima, sombras assadas na grama sob árvores, LODs, colisores
-## (árvores + pedras + estruturas), flora, POIs, pontes de rio e coleta persistente.
+## Suporta densidade de polígonos variável (ground_cells / water_cells), UVs/UV2s para blend de
+## 4 texturas de terreno, copas de árvores para folhas caindo, flora texturizada, POIs e coleta.
 
-const GROUND_CELLS: int = 14
-const WATER_CELLS: int = 10
 const TREE_GRID: int = 5
 const TREE_KIND_COUNT: int = 6
 
@@ -21,6 +19,7 @@ var local_min_max_y: Vector2 = Vector2.ZERO
 var static_colliders: PackedVector3Array = PackedVector3Array()
 var bridge_boxes: Array[Dictionary] = []
 var harvestables: Array[Dictionary] = []
+var tree_canopies: Array[Dictionary] = []
 var npc_spawns_world: Array[Dictionary] = []
 var poi_data: Dictionary = {}
 
@@ -48,18 +47,19 @@ static func compute_chunk_data(
 	gen: WorldGenerator,
 	spawn_xz: Vector2,
 	grass_tufts_max: int,
-	harvested_snapshot: Dictionary
+	harvested_snapshot: Dictionary,
+	ground_cells: int = 14,
+	water_cells: int = 10
 ) -> Dictionary:
 	var chunk_sz: float = WorldGenerator.CHUNK_SIZE
 	var origin_x: float = float(coord.x) * chunk_sz
 	var origin_z: float = float(coord.y) * chunk_sz
-	var step: float = chunk_sz / float(GROUND_CELLS)
-	var verts_side: int = GROUND_CELLS + 1
-	var h_side: int = GROUND_CELLS + 3 # margem de 1 célula em cada lado para normais
+	var step: float = chunk_sz / float(ground_cells)
+	var verts_side: int = ground_cells + 1
+	var h_side: int = ground_cells + 3
 
 	var nearby_pois: Array[Dictionary] = gen.get_pois_near_box(origin_x, origin_x + chunk_sz, origin_z, origin_z + chunk_sz)
 
-	# 1) Cache único de alturas (17x17 = 289 amostras em vez de ~5.000+).
 	var h_grid := PackedFloat32Array()
 	h_grid.resize(h_side * h_side)
 	var h_idx: int = 0
@@ -70,7 +70,6 @@ static func compute_chunk_data(
 			h_grid[h_idx] = gen.get_height_with_pois(wx, wz, nearby_pois)
 			h_idx += 1
 
-	# 2) Cache de clima/bioma na grade 15x15.
 	var w_grid := PackedFloat32Array()
 	w_grid.resize(verts_side * verts_side * WorldGenerator.BIOME_COUNT)
 	var dom_grid := PackedInt32Array()
@@ -81,10 +80,14 @@ static func compute_chunk_data(
 	var ground_verts := PackedVector3Array()
 	var ground_norms := PackedVector3Array()
 	var ground_cols := PackedColorArray()
+	var ground_uvs := PackedVector2Array()
+	var ground_uv2s := PackedVector2Array()
 	var ground_indices := PackedInt32Array()
 	ground_verts.resize(verts_side * verts_side)
 	ground_norms.resize(verts_side * verts_side)
 	ground_cols.resize(verts_side * verts_side)
+	ground_uvs.resize(verts_side * verts_side)
+	ground_uv2s.resize(verts_side * verts_side)
 
 	var min_y: float = 9999.0
 	var max_y: float = -9999.0
@@ -123,12 +126,21 @@ static func compute_chunk_data(
 			ground_verts[v_idx] = Vector3(lx, hc, lz)
 			ground_norms[v_idx] = n
 			ground_cols[v_idx] = gen.get_ground_color_from_weights(weights, hc, n.y).srgb_to_linear()
+			ground_uvs[v_idx] = Vector2(wx, wz) * 0.28
+
+			var sand_w: float = clampf(weights[WorldGenerator.Biome.DESERT], 0.0, 1.0)
+			if hc < WorldGenerator.WATER_LEVEL + 0.58:
+				sand_w = maxf(sand_w, clampf((WorldGenerator.WATER_LEVEL + 0.58 - hc) / 0.65, 0.0, 1.0))
+			var snow_w: float = clampf(weights[WorldGenerator.Biome.SNOWY], 0.0, 1.0)
+			if hc > 8.6:
+				snow_w = maxf(snow_w, clampf((hc - 8.6) / 2.2, 0.0, 1.0))
+			ground_uv2s[v_idx] = Vector2(sand_w, snow_w)
 			v_idx += 1
 
-	ground_indices.resize(GROUND_CELLS * GROUND_CELLS * 6)
+	ground_indices.resize(ground_cells * ground_cells * 6)
 	var t_idx: int = 0
-	for gz in range(GROUND_CELLS):
-		for gx in range(GROUND_CELLS):
+	for gz in range(ground_cells):
+		for gx in range(ground_cells):
 			var i0: int = gz * verts_side + gx
 			var i1: int = i0 + 1
 			var i2: int = i0 + verts_side
@@ -141,28 +153,28 @@ static func compute_chunk_data(
 			ground_indices[t_idx + 5] = i2
 			t_idx += 6
 
-	# 3) Água condicional usando interpolação do cache de altura.
+	# Água condicional
 	var water_verts := PackedVector3Array()
 	var water_norms := PackedVector3Array()
 	var water_uvs := PackedVector2Array()
 	var water_indices := PackedInt32Array()
 
 	if min_y < WorldGenerator.WATER_LEVEL + 0.35:
-		var w_step: float = chunk_sz / float(WATER_CELLS)
-		var w_side: int = WATER_CELLS + 1
+		var w_step: float = chunk_sz / float(water_cells)
+		var w_side: int = water_cells + 1
 		var w_heights := PackedFloat32Array()
 		w_heights.resize(w_side * w_side)
 		for gz in range(w_side):
 			var lz: float = float(gz) * w_step
 			for gx in range(w_side):
 				var lx: float = float(gx) * w_step
-				w_heights[gz * w_side + gx] = _sample_h_grid(h_grid, h_side, lx, lz, step)
+				w_heights[gz * w_side + gx] = _sample_h_grid(h_grid, h_side, lx, lz, step, ground_cells)
 
 		var cutoff: float = WorldGenerator.WATER_LEVEL + 0.35
-		for gz in range(WATER_CELLS):
+		for gz in range(water_cells):
 			var lz0: float = float(gz) * w_step
 			var lz1: float = lz0 + w_step
-			for gx in range(WATER_CELLS):
+			for gx in range(water_cells):
 				var h00: float = w_heights[gz * w_side + gx]
 				var h10: float = w_heights[gz * w_side + gx + 1]
 				var h01: float = w_heights[(gz + 1) * w_side + gx]
@@ -189,7 +201,6 @@ static func compute_chunk_data(
 				water_indices.append(vb + 3)
 				water_indices.append(vb + 2)
 
-	# 4) Identifica POI cujo centro cai neste chunk + ponte de rio se aplicável.
 	var own_poi: Dictionary = {}
 	for poi in nearby_pois:
 		var pp: Vector3 = poi["pos"]
@@ -199,9 +210,10 @@ static func compute_chunk_data(
 
 	var bridge_spec: Dictionary = gen.get_river_bridge_spec(coord.x, coord.y, nearby_pois)
 
-	# 5) Árvores (calculadas ANTES da grama para gerar sombra assada barata na grama!).
+	# Árvores + registro das copas para folhas caindo
 	var colliders := PackedVector3Array()
 	var harvest_records: Array[Dictionary] = []
+	var canopies: Array[Dictionary] = []
 	var tree_xforms: Array = []
 	var tree_colors: Array = []
 	var tree_customs: Array = []
@@ -217,9 +229,10 @@ static func compute_chunk_data(
 	var lod_xforms: Array[Transform3D] = []
 	var lod_colors: Array[Color] = []
 	var lod_customs: Array[Color] = []
-	var shade_spots: Array[Vector3] = [] # (local_x, local_z, radius)
+	var shade_spots: Array[Vector3] = []
 
-	var approx_heights := [5.4, 6.2, 2.9, 4.9, 5.6, 5.9]
+	var approx_heights := [5.8, 6.6, 3.0, 5.1, 5.9, 6.2]
+	var canopy_offsets := [3.9, 3.7, 0.0, 3.9, 5.1, 4.5]
 	var tree_rng: RandomNumberGenerator = gen.get_chunk_rng(coord.x, coord.y, 202)
 	var cell_size: float = chunk_sz / float(TREE_GRID)
 	var max_top_y: float = max_y
@@ -236,8 +249,8 @@ static func compute_chunk_data(
 			if _inside_any_poi(wx, wz, nearby_pois, 0.96):
 				continue
 
-			var wy: float = _sample_h_grid(h_grid, h_side, lx, lz, step)
-			var ny: float = _sample_scalar_grid(ny_grid, verts_side, lx, lz, step)
+			var wy: float = _sample_h_grid(h_grid, h_side, lx, lz, step, ground_cells)
+			var ny: float = _sample_scalar_grid(ny_grid, verts_side, lx, lz, step, ground_cells)
 			var biome: int = _sample_dom_grid(dom_grid, verts_side, lx, lz, step)
 			var spec: Dictionary = gen.get_tree_spec(biome, wy, ny, tree_rng)
 			var kind: int = int(spec["kind"])
@@ -250,7 +263,8 @@ static func compute_chunk_data(
 			var rot_y: float = tree_rng.randf_range(0.0, TAU)
 			var s: Vector3 = spec["scale"]
 			var xform := Transform3D(Basis(Vector3.UP, rot_y).scaled(s), Vector3(lx, wy, lz))
-			var fol_lin: Color = (spec["foliage_srgb"] as Color).srgb_to_linear()
+			var fol_srgb: Color = spec["foliage_srgb"]
+			var fol_lin: Color = fol_srgb.srgb_to_linear()
 			var bark_lin: Color = (spec["bark_srgb"] as Color).srgb_to_linear()
 			var custom := Color(bark_lin.r, bark_lin.g, bark_lin.b, float(spec["snow_cap"]))
 
@@ -263,10 +277,17 @@ static func compute_chunk_data(
 			tree_customs[kind].append(custom)
 
 			if not already_gone:
-				lod_xforms.append(Transform3D(Basis(Vector3.UP, rot_y).scaled(Vector3(s.x, s.y, s.z)), Vector3(lx, wy, lz)))
+				lod_xforms.append(Transform3D(Basis(Vector3.UP, rot_y).scaled(s), Vector3(lx, wy, lz)))
 				lod_colors.append(fol_lin)
 				lod_customs.append(custom)
 				shade_spots.append(Vector3(lx, lz, 2.5 * s.x))
+				if kind != 2:
+					canopies.append({
+						"id": hid,
+						"world_pos": Vector3(wx, wy + float(canopy_offsets[kind]) * s.y, wz),
+						"radius": 2.15 * s.x,
+						"color_srgb": fol_srgb,
+					})
 
 			var top_y: float = wy + float(approx_heights[kind]) * s.y
 			tree_min_y[kind] = minf(float(tree_min_y[kind]), wy - 0.3)
@@ -284,7 +305,7 @@ static func compute_chunk_data(
 				"collider_idx": col_idx,
 			})
 
-	# 6) Pedras (agora COM colisão e mineráveis!).
+	# Pedras
 	var rock_rng: RandomNumberGenerator = gen.get_chunk_rng(coord.x, coord.y, 303)
 	var rock_xforms: Array[Transform3D] = []
 	var rock_colors: Array[Color] = []
@@ -296,7 +317,7 @@ static func compute_chunk_data(
 		var wz: float = origin_z + lz
 		if Vector2(wx, wz).distance_squared_to(spawn_xz) < 16.0 or _inside_any_poi(wx, wz, nearby_pois, 0.92):
 			continue
-		var wy: float = _sample_h_grid(h_grid, h_side, lx, lz, step)
+		var wy: float = _sample_h_grid(h_grid, h_side, lx, lz, step, ground_cells)
 		if wy < WorldGenerator.WATER_LEVEL - 0.15:
 			continue
 		var hid: String = "r_%d_%d_%d" % [coord.x, coord.y, ri]
@@ -310,13 +331,13 @@ static func compute_chunk_data(
 			xform = Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(lx, wy, lz))
 
 		var biome: int = _sample_dom_grid(dom_grid, verts_side, lx, lz, step)
-		var rock_srgb := Color(0.46, 0.48, 0.47)
+		var rock_srgb := Color(0.68, 0.70, 0.69)
 		if biome == WorldGenerator.Biome.DESERT:
-			rock_srgb = Color(0.68, 0.54, 0.36)
+			rock_srgb = Color(0.84, 0.68, 0.46)
 		elif biome == WorldGenerator.Biome.SAVANNA:
-			rock_srgb = Color(0.56, 0.50, 0.42)
+			rock_srgb = Color(0.74, 0.66, 0.56)
 		elif biome == WorldGenerator.Biome.SNOWY:
-			rock_srgb = Color(0.58, 0.62, 0.68)
+			rock_srgb = Color(0.78, 0.82, 0.88)
 
 		var r_idx: int = rock_xforms.size()
 		rock_xforms.append(xform)
@@ -332,7 +353,7 @@ static func compute_chunk_data(
 			"collider_idx": col_idx,
 		})
 
-	# 7) Flora secundária: flores, arbustos (frutas), cogumelos e vitórias-régias.
+	# Flora secundária
 	var flora_rng: RandomNumberGenerator = gen.get_chunk_rng(coord.x, coord.y, 404)
 	var flower_xforms: Array[Transform3D] = []
 	var flower_cols: Array[Color] = []
@@ -363,7 +384,7 @@ static func compute_chunk_data(
 		var wz: float = origin_z + lz
 		if _inside_any_poi(wx, wz, nearby_pois, 0.88):
 			continue
-		var wy: float = _sample_h_grid(h_grid, h_side, lx, lz, step)
+		var wy: float = _sample_h_grid(h_grid, h_side, lx, lz, step, ground_cells)
 		var biome: int = _sample_dom_grid(dom_grid, verts_side, lx, lz, step)
 
 		if wy < WorldGenerator.WATER_LEVEL - 0.12 and wy > WorldGenerator.WATER_LEVEL - 1.25:
@@ -377,7 +398,7 @@ static func compute_chunk_data(
 		if wy < WorldGenerator.WATER_LEVEL + 0.30 or biome == WorldGenerator.Biome.DESERT or biome == WorldGenerator.Biome.SNOWY:
 			continue
 
-		var ny: float = _sample_scalar_grid(ny_grid, verts_side, lx, lz, step)
+		var ny: float = _sample_scalar_grid(ny_grid, verts_side, lx, lz, step, ground_cells)
 		if ny < 0.80:
 			continue
 
@@ -404,13 +425,13 @@ static func compute_chunk_data(
 				"collider_idx": -1,
 			})
 		elif roll < 0.78 and biome != WorldGenerator.Biome.SAVANNA:
-			var bs: float = flora_rng.randf_range(0.72, 1.28)
+			var bs: float = flora_rng.randf_range(0.75, 1.32)
 			var xf := Transform3D(Basis(Vector3.UP, flora_rng.randf_range(0.0, TAU)).scaled(Vector3(bs, bs, bs)), Vector3(lx, wy, lz))
 			if already_gone:
 				xf = Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(lx, wy, lz))
 			var b_idx: int = bush_xforms.size()
 			bush_xforms.append(xf)
-			var bc := Color(0.20, 0.48, 0.16) if biome != WorldGenerator.Biome.TAIGA else Color(0.18, 0.36, 0.22)
+			var bc := Color(0.24, 0.54, 0.18) if biome != WorldGenerator.Biome.TAIGA else Color(0.20, 0.40, 0.24)
 			bush_cols.append(bc.srgb_to_linear())
 			bush_cust.append(Color(bc.r, bc.g, bc.b, 0.0))
 			harvest_records.append({
@@ -441,7 +462,7 @@ static func compute_chunk_data(
 				"collider_idx": -1,
 			})
 
-	# 8) Grama instanciada usando cache bilinear + sombra assada sob a copa das árvores!
+	# Grama instanciada
 	var grass_rng: RandomNumberGenerator = gen.get_chunk_rng(coord.x, coord.y, 101)
 	var grass_xforms: Array[Transform3D] = []
 	var grass_cols: Array[Color] = []
@@ -457,11 +478,11 @@ static func compute_chunk_data(
 		if _inside_any_poi(wx, wz, nearby_pois, 0.82):
 			continue
 
-		var wy: float = _sample_h_grid(h_grid, h_side, lx, lz, step)
+		var wy: float = _sample_h_grid(h_grid, h_side, lx, lz, step, ground_cells)
 		if wy < WorldGenerator.WATER_LEVEL + 0.22:
 			continue
 
-		var ny: float = _sample_scalar_grid(ny_grid, verts_side, lx, lz, step)
+		var ny: float = _sample_scalar_grid(ny_grid, verts_side, lx, lz, step, ground_cells)
 		if ny < 0.78:
 			continue
 
@@ -485,7 +506,6 @@ static func compute_chunk_data(
 			1.0
 		)
 
-		# Escurece suavemente a grama sob copas das árvores (sombra assada com custo zero de GPU).
 		var shade_mult: float = 1.0
 		for sp in shade_spots:
 			var dx: float = lx - sp.x
@@ -510,6 +530,8 @@ static func compute_chunk_data(
 		"ground_verts": ground_verts,
 		"ground_norms": ground_norms,
 		"ground_cols": ground_cols,
+		"ground_uvs": ground_uvs,
+		"ground_uv2s": ground_uv2s,
 		"ground_indices": ground_indices,
 		"water_verts": water_verts,
 		"water_norms": water_norms,
@@ -524,6 +546,7 @@ static func compute_chunk_data(
 		"tree_customs": tree_customs,
 		"tree_min_y": tree_min_y,
 		"tree_max_y": tree_max_y,
+		"tree_canopies": canopies,
 		"lod_xforms": lod_xforms,
 		"lod_colors": lod_colors,
 		"lod_customs": lod_customs,
@@ -548,25 +571,21 @@ static func compute_chunk_data(
 	}
 
 
-static func _sample_h_grid(h_grid: PackedFloat32Array, h_side: int, lx: float, lz: float, step: float) -> float:
-	var fx: float = clampf(lx / step, 0.0, float(GROUND_CELLS - 0.0001))
-	var fz: float = clampf(lz / step, 0.0, float(GROUND_CELLS - 0.0001))
+static func _sample_h_grid(h_grid: PackedFloat32Array, h_side: int, lx: float, lz: float, step: float, ground_cells: int) -> float:
+	var fx: float = clampf(lx / step, 0.0, float(ground_cells) - 0.0001)
+	var fz: float = clampf(lz / step, 0.0, float(ground_cells) - 0.0001)
 	var ix: int = int(fx)
 	var iz: int = int(fz)
 	var tx: float = fx - float(ix)
 	var tz: float = fz - float(iz)
 	var r0: int = (iz + 1) * h_side + (ix + 1)
 	var r1: int = (iz + 2) * h_side + (ix + 1)
-	var h00: float = h_grid[r0]
-	var h10: float = h_grid[r0 + 1]
-	var h01: float = h_grid[r1]
-	var h11: float = h_grid[r1 + 1]
-	return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz)
+	return lerpf(lerpf(h_grid[r0], h_grid[r0 + 1], tx), lerpf(h_grid[r1], h_grid[r1 + 1], tx), tz)
 
 
-static func _sample_scalar_grid(grid: PackedFloat32Array, side: int, lx: float, lz: float, step: float) -> float:
-	var fx: float = clampf(lx / step, 0.0, float(GROUND_CELLS - 0.0001))
-	var fz: float = clampf(lz / step, 0.0, float(GROUND_CELLS - 0.0001))
+static func _sample_scalar_grid(grid: PackedFloat32Array, side: int, lx: float, lz: float, step: float, ground_cells: int) -> float:
+	var fx: float = clampf(lx / step, 0.0, float(ground_cells) - 0.0001)
+	var fz: float = clampf(lz / step, 0.0, float(ground_cells) - 0.0001)
 	var ix: int = int(fx)
 	var iz: int = int(fz)
 	var tx: float = fx - float(ix)
@@ -622,15 +641,18 @@ func apply_chunk_data(
 
 	static_colliders = data["colliders"]
 	harvestables = data["harvestables"]
+	tree_canopies = data["tree_canopies"]
 	for rec in harvestables:
 		_harvest_map[str(rec["id"])] = rec
 
-	# Ground mesh
+	# Ground mesh com UV (texturas) e UV2 (pesos areia/neve)
 	var g_arrays := []
 	g_arrays.resize(Mesh.ARRAY_MAX)
 	g_arrays[Mesh.ARRAY_VERTEX] = data["ground_verts"]
 	g_arrays[Mesh.ARRAY_NORMAL] = data["ground_norms"]
 	g_arrays[Mesh.ARRAY_COLOR] = data["ground_cols"]
+	g_arrays[Mesh.ARRAY_TEX_UV] = data["ground_uvs"]
+	g_arrays[Mesh.ARRAY_TEX_UV2] = data["ground_uv2s"]
 	g_arrays[Mesh.ARRAY_INDEX] = data["ground_indices"]
 	var g_mesh := ArrayMesh.new()
 	g_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, g_arrays)
@@ -662,8 +684,7 @@ func apply_chunk_data(
 	# Grass MultiMesh
 	var grass_xforms: Array = data["grass_xforms"]
 	if not grass_xforms.is_empty():
-		var g_cols: Array = data["grass_cols"]
-		var gmm := _create_multimesh(meshes.grass_tuft_mesh, grass_xforms, g_cols, [])
+		var gmm := _create_multimesh(meshes.grass_tuft_mesh, grass_xforms, data["grass_cols"], [])
 		var gmi := MultiMeshInstance3D.new()
 		gmi.name = "GrassMultiMesh"
 		gmi.multimesh = gmm
@@ -676,7 +697,7 @@ func apply_chunk_data(
 		_grass_node = gmi
 		_grass_max_count = grass_xforms.size()
 
-	# Trees MultiMeshes (6 espécies)
+	# Trees MultiMeshes (6 espécies folhosas reais)
 	var tree_meshes: Array[ArrayMesh] = [
 		meshes.oak_tree_mesh,
 		meshes.pine_tree_mesh,
@@ -708,7 +729,7 @@ func apply_chunk_data(
 		_tree_detail_nodes.append(node)
 		_mm_groups["tree_%d" % k] = mm
 
-	# Distant Tree LOD MultiMesh
+	# Distant Tree LOD MultiMesh (silhueta com folhas reais)
 	var lod_xf: Array = data["lod_xforms"]
 	if not lod_xf.is_empty():
 		var lmm := _create_multimesh(meshes.tree_lod_mesh, lod_xf, data["lod_colors"], data["lod_customs"])
@@ -736,11 +757,12 @@ func apply_chunk_data(
 		_rock_node = rnode
 		_mm_groups["rock"] = rmm
 
-	# Secondary flora
-	_add_flora_node("FlowerMM", "flower", meshes.flower_mesh, data["flower_xforms"], data["flower_cols"], data["flower_cust"], mats["tree"], data, chunk_sz)
-	_add_flora_node("BushMM", "bush", meshes.bush_mesh, data["bush_xforms"], data["bush_cols"], data["bush_cust"], mats["tree"], data, chunk_sz)
-	_add_flora_node("MushMM", "mushroom", meshes.mushroom_mesh, data["mush_xforms"], data["mush_cols"], data["mush_cust"], mats["tree"], data, chunk_sz)
-	_add_flora_node("LilyMM", "lily", meshes.lilypad_mesh, data["lily_xforms"], data["lily_cols"], data["lily_cust"], mats["tree"], data, chunk_sz)
+	# Secondary flora usando shader dedicado mats["flora"]
+	var flora_mat: Material = mats.get("flora", mats["tree"])
+	_add_flora_node("FlowerMM", "flower", meshes.flower_mesh, data["flower_xforms"], data["flower_cols"], data["flower_cust"], flora_mat, data, chunk_sz)
+	_add_flora_node("BushMM", "bush", meshes.bush_mesh, data["bush_xforms"], data["bush_cols"], data["bush_cust"], flora_mat, data, chunk_sz)
+	_add_flora_node("MushMM", "mushroom", meshes.mushroom_mesh, data["mush_xforms"], data["mush_cols"], data["mush_cust"], flora_mat, data, chunk_sz)
+	_add_flora_node("LilyMM", "lily", meshes.lilypad_mesh, data["lily_xforms"], data["lily_cols"], data["lily_cust"], flora_mat, data, chunk_sz)
 
 	# POI / Estrutura
 	var p: Dictionary = data["poi"]
@@ -843,7 +865,7 @@ func update_lod(dist_to_cam: float, density_scale: float, max_grass_dist: float,
 
 	var want_shadows: bool = shadows_enabled and dist_to_cam <= 46.0
 	var shadow_mode := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if want_shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var want_lod: bool = dist_to_cam > 64.0 and _tree_lod_node != null
+	var want_lod: bool = dist_to_cam > 72.0 and _tree_lod_node != null
 	if want_lod != _showing_lod:
 		_showing_lod = want_lod
 		for tn in _tree_detail_nodes:
@@ -858,7 +880,7 @@ func update_lod(dist_to_cam: float, density_scale: float, max_grass_dist: float,
 	if _rock_node != null and _rock_node.cast_shadow != shadow_mode:
 		_rock_node.cast_shadow = shadow_mode
 
-	var show_flora: bool = dist_to_cam <= 42.0
+	var show_flora: bool = dist_to_cam <= 48.0
 	for fn in _flora_nodes:
 		if fn.visible != show_flora:
 			fn.visible = show_flora
@@ -906,6 +928,12 @@ func harvest_instance(item_id: String) -> bool:
 	if col_idx >= 0 and col_idx < static_colliders.size():
 		var c: Vector3 = static_colliders[col_idx]
 		static_colliders[col_idx] = Vector3(c.x, c.y, 0.0)
+
+	# Remove copa da lista de folhas caindo caso a árvore tenha sido cortada.
+	for i in range(tree_canopies.size() - 1, -1, -1):
+		if str(tree_canopies[i]["id"]) == item_id:
+			tree_canopies.remove_at(i)
+			break
 
 	_harvest_map.erase(item_id)
 	return true
