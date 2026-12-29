@@ -1,4 +1,4 @@
-[gd_scene load_steps=31 format=3]
+[gd_scene load_steps=32 format=3]
 
 [ext_resource type="Shader" path="res://shaders/stylized_sky.gdshader" id="1_sky_shader"]
 [ext_resource type="Shader" path="res://shaders/stylized_plain.gdshader" id="2_plain_shader"]
@@ -21,6 +21,7 @@
 [ext_resource type="Script" path="res://scripts/ui/game_hud.gd" id="18_game_hud"]
 [ext_resource type="Script" path="res://scripts/gameplay/main_plain_controller.gd" id="19_main_ctrl"]
 [ext_resource type="Script" path="res://scripts/effects/falling_leaves_controller.gd" id="21_falling_leaves"]
+[ext_resource type="Script" path="res://scripts/gameplay/fishing_system.gd" id="22_fishing"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_sky"]
 shader = ExtResource("1_sky_shader")
@@ -158,11 +159,17 @@ world_manager = NodePath("../WorldManager")
 explorer_node = NodePath("../ExplorerRig")
 day_night = NodePath("../DayNightController")
 
-[node name="InteractionSystem" type="Node3D" parent="." node_paths=PackedStringArray("world_manager", "explorer", "wildlife_manager")]
+[node name="FishingSystem" type="Node3D" parent="." node_paths=PackedStringArray("world_manager", "explorer")]
+script = ExtResource("22_fishing")
+world_manager = NodePath("../WorldManager")
+explorer = NodePath("../ExplorerRig")
+
+[node name="InteractionSystem" type="Node3D" parent="." node_paths=PackedStringArray("world_manager", "explorer", "wildlife_manager", "fishing_system")]
 script = ExtResource("17_interaction")
 world_manager = NodePath("../WorldManager")
 explorer = NodePath("../ExplorerRig")
 wildlife_manager = NodePath("../WildlifeManager")
+fishing_system = NodePath("../FishingSystem")
 
 [node name="SunRaysLayer" type="CanvasLayer" parent="."]
 layer = 1
@@ -225,7 +232,7 @@ script = ExtResource("11_hint_script")
 joystick = NodePath("../FloatingJoystick")
 look_area = NodePath("../TouchLookArea")
 
-[node name="GameHUD" type="Control" parent="MobileHUD" node_paths=PackedStringArray("world_manager", "explorer", "day_night", "weather", "interaction", "joystick", "look_area")]
+[node name="GameHUD" type="Control" parent="MobileHUD" node_paths=PackedStringArray("world_manager", "explorer", "day_night", "weather", "interaction", "fishing_system", "joystick", "look_area")]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -238,6 +245,7 @@ explorer = NodePath("../../ExplorerRig")
 day_night = NodePath("../../DayNightController")
 weather = NodePath("../../WeatherController")
 interaction = NodePath("../../InteractionSystem")
+fishing_system = NodePath("../../FishingSystem")
 joystick = NodePath("../FloatingJoystick")
 look_area = NodePath("../TouchLookArea")
 

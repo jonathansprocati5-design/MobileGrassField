@@ -11,6 +11,7 @@ signal menu_requested
 @export var day_night: DayNightController
 @export var weather: WeatherController
 @export var interaction: InteractionSystem
+@export var fishing_system: FishingSystem
 @export var joystick: FloatingJoystick
 @export var look_area: TouchLookArea
 
@@ -22,7 +23,16 @@ var _compass: CompassBar
 var _minimap: MinimapWidget
 var _hotbar: HotbarUI
 var _journal: JournalModal
+var _crafting_modal: CraftingModal
+var _furnace_modal: FurnaceModal
+var _inventory_modal: InventoryModal
 var _stamina_bar: ProgressBar
+
+var _fish_panel: PanelContainer
+var _fish_label: Label
+var _fish_track: ColorRect
+var _fish_zone: ColorRect
+var _fish_cursor: ColorRect
 
 var _action_cluster: Control
 var _btn_jump: Button
@@ -68,8 +78,28 @@ func _ready() -> void:
 	_build_banners_and_dialogue()
 
 	_journal = JournalModal.new()
-	_journal.closed.connect(_on_journal_closed)
+	_journal.closed.connect(_on_modal_closed)
 	add_child(_journal)
+
+	_crafting_modal = CraftingModal.new()
+	_crafting_modal.closed.connect(_on_modal_closed)
+	_crafting_modal.crafted.connect(func(lbl: String) -> void:
+		if interaction != null: interaction.emit_inventory()
+		_show_toast("Criado: %s" % lbl)
+	)
+	add_child(_crafting_modal)
+
+	_furnace_modal = FurnaceModal.new()
+	_furnace_modal.closed.connect(_on_modal_closed)
+	_furnace_modal.smelted.connect(func(lbl: String) -> void:
+		if interaction != null: interaction.emit_inventory()
+		_show_toast("Refinado: %s" % lbl)
+	)
+	add_child(_furnace_modal)
+
+	_inventory_modal = InventoryModal.new()
+	_inventory_modal.closed.connect(_on_modal_closed)
+	add_child(_inventory_modal)
 
 	_restore_hud_btn = Button.new()
 	_restore_hud_btn.text = "👁"
@@ -85,8 +115,15 @@ func _ready() -> void:
 		interaction.toast_message.connect(_show_toast)
 		interaction.npc_dialogue.connect(_show_dialogue)
 		interaction.discovery_unlocked.connect(_show_banner)
+		interaction.open_workbench_requested.connect(_open_workbench)
+		interaction.open_furnace_requested.connect(_open_furnace)
+		interaction.open_inventory_requested.connect(_open_inventory)
 		_hotbar.slot_selected.connect(interaction.set_active_slot)
+		_hotbar.build_kind_selected.connect(interaction.set_active_build_kind)
 		_hotbar.update_inventory(interaction.get_inventory())
+
+	if fishing_system != null:
+		fishing_system.fishing_ui_updated.connect(_on_fishing_ui_updated)
 
 	if explorer != null:
 		explorer.camera_mode_changed.connect(_on_camera_mode_changed)
@@ -167,10 +204,10 @@ func _apply_safe_layout(left_handed: bool) -> void:
 	_hotbar.anchor_right = 0.5
 	_hotbar.anchor_top = 1.0
 	_hotbar.anchor_bottom = 1.0
-	_hotbar.offset_left = -180.0
-	_hotbar.offset_right = 180.0
+	_hotbar.offset_left = -248.0
+	_hotbar.offset_right = 248.0
 	_hotbar.offset_bottom = -ib
-	_hotbar.offset_top = -ib - 90.0
+	_hotbar.offset_top = -ib - 128.0
 
 	_stamina_bar.anchor_left = 0.5
 	_stamina_bar.anchor_right = 0.5
@@ -178,8 +215,18 @@ func _apply_safe_layout(left_handed: bool) -> void:
 	_stamina_bar.anchor_bottom = 1.0
 	_stamina_bar.offset_left = -96.0
 	_stamina_bar.offset_right = 96.0
-	_stamina_bar.offset_bottom = -ib - 94.0
-	_stamina_bar.offset_top = -ib - 102.0
+	_stamina_bar.offset_bottom = -ib - 130.0
+	_stamina_bar.offset_top = -ib - 138.0
+
+	if _fish_panel != null:
+		_fish_panel.anchor_left = 0.5
+		_fish_panel.anchor_right = 0.5
+		_fish_panel.anchor_top = 1.0
+		_fish_panel.anchor_bottom = 1.0
+		_fish_panel.offset_left = -160.0
+		_fish_panel.offset_right = 160.0
+		_fish_panel.offset_bottom = -ib - 144.0
+		_fish_panel.offset_top = -ib - 208.0
 
 	if left_handed:
 		_action_cluster.anchor_left = 0.0
@@ -260,6 +307,52 @@ func _build_bottom_widgets() -> void:
 	_stamina_bar.add_theme_stylebox_override("background", bg)
 	_hud_group.add_child(_stamina_bar)
 
+	# Painel do mini-game de pesca (aparece apenas quando a linha está na água)
+	_fish_panel = PanelContainer.new()
+	_fish_panel.visible = false
+	_fish_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fish_panel.add_theme_stylebox_override("panel", _make_box(Color(0.05, 0.10, 0.16, 0.86), 12))
+	_hud_group.add_child(_fish_panel)
+
+	var fv := VBoxContainer.new()
+	fv.alignment = BoxContainer.ALIGNMENT_CENTER
+	fv.add_theme_constant_override("separation", 6)
+	fv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fish_panel.add_child(fv)
+
+	_fish_label = Label.new()
+	_fish_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_fish_label.add_theme_font_size_override("font_size", 12)
+	_fish_label.add_theme_color_override("font_color", Color(0.84, 0.96, 1.0))
+	fv.add_child(_fish_label)
+
+	var track_wrap := Control.new()
+	track_wrap.custom_minimum_size = Vector2(280, 18)
+	track_wrap.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	track_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fv.add_child(track_wrap)
+
+	_fish_track = ColorRect.new()
+	_fish_track.position = Vector2(0, 3)
+	_fish_track.size = Vector2(280, 12)
+	_fish_track.color = Color(0.14, 0.18, 0.24, 0.95)
+	_fish_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track_wrap.add_child(_fish_track)
+
+	_fish_zone = ColorRect.new()
+	_fish_zone.position = Vector2(84, 2)
+	_fish_zone.size = Vector2(112, 14)
+	_fish_zone.color = Color(0.24, 0.86, 0.42, 0.95)
+	_fish_zone.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track_wrap.add_child(_fish_zone)
+
+	_fish_cursor = ColorRect.new()
+	_fish_cursor.position = Vector2(137, 0)
+	_fish_cursor.size = Vector2(6, 18)
+	_fish_cursor.color = Color(1.0, 0.96, 0.48, 1.0)
+	_fish_cursor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track_wrap.add_child(_fish_cursor)
+
 
 func _build_action_cluster() -> void:
 	_action_cluster = Control.new()
@@ -333,18 +426,18 @@ func _build_banners_and_dialogue() -> void:
 	_toast_panel.anchor_right = 0.5
 	_toast_panel.anchor_top = 1.0
 	_toast_panel.anchor_bottom = 1.0
-	_toast_panel.offset_left = -150
-	_toast_panel.offset_right = 150
-	_toast_panel.offset_top = -156
-	_toast_panel.offset_bottom = -120
+	_toast_panel.offset_left = -170
+	_toast_panel.offset_right = 170
+	_toast_panel.offset_top = -182
+	_toast_panel.offset_bottom = -144
 	_toast_panel.visible = false
 	_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast_panel.add_theme_stylebox_override("panel", _make_box(Color(0.08, 0.12, 0.16, 0.78), 10))
+	_toast_panel.add_theme_stylebox_override("panel", _make_box(Color(0.08, 0.12, 0.16, 0.80), 10))
 	_hud_group.add_child(_toast_panel)
 
 	_toast_label = Label.new()
 	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast_label.add_theme_font_size_override("font_size", 14)
+	_toast_label.add_theme_font_size_override("font_size", 13)
 	_toast_panel.add_child(_toast_label)
 
 	_dialogue_panel = PanelContainer.new()
@@ -354,8 +447,8 @@ func _build_banners_and_dialogue() -> void:
 	_dialogue_panel.anchor_bottom = 1.0
 	_dialogue_panel.offset_left = -220
 	_dialogue_panel.offset_right = 220
-	_dialogue_panel.offset_top = -220
-	_dialogue_panel.offset_bottom = -126
+	_dialogue_panel.offset_top = -244
+	_dialogue_panel.offset_bottom = -150
 	_dialogue_panel.visible = false
 	_dialogue_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_dialogue_panel.add_theme_stylebox_override("panel", _make_box(Color(0.08, 0.12, 0.16, 0.90), 12))
@@ -378,6 +471,29 @@ func _on_context_prompt(label_text: String, available: bool) -> void:
 	_btn_action.modulate = Color(1.0, 1.0, 1.0, 1.0) if available else Color(0.78, 0.80, 0.84, 0.72)
 
 
+func _on_fishing_ui_updated(active: bool, fstate: String, hint_text: String, bar_pos: float, sweet_center: float, sweet_half: float) -> void:
+	if _fish_panel == null:
+		return
+	_fish_panel.visible = active and not _photo_mode
+	if not active:
+		return
+	_fish_label.text = hint_text
+	var is_bite: bool = (fstate == "biting")
+	_fish_track.visible = is_bite
+	_fish_zone.visible = is_bite
+	_fish_cursor.visible = is_bite
+	if is_bite:
+		_fish_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.36))
+		var tw: float = 280.0
+		var z_left: float = clampf(sweet_center - sweet_half, 0.0, 1.0) * tw
+		var z_right: float = clampf(sweet_center + sweet_half, 0.0, 1.0) * tw
+		_fish_zone.position.x = z_left
+		_fish_zone.size.x = maxf(z_right - z_left, 20.0)
+		_fish_cursor.position.x = clampf(bar_pos, 0.0, 1.0) * tw - 3.0
+	else:
+		_fish_label.add_theme_color_override("font_color", Color(0.84, 0.96, 1.0))
+
+
 func _on_camera_mode_changed(is_tp: bool) -> void:
 	_btn_camera.text = "🎥 3ª" if is_tp else "🎥 1ª"
 
@@ -390,15 +506,34 @@ func _set_photo_mode(on: bool) -> void:
 		AudioManager.play_sfx("ui_click")
 
 
-func _open_journal() -> void:
+func _pause_touch_for_modal() -> void:
 	if joystick != null: joystick.set_input_enabled(false)
 	if look_area != null: look_area.set_input_enabled(false)
+
+
+func _open_journal() -> void:
+	_pause_touch_for_modal()
 	_journal.open_journal()
 	if AudioManager != null:
 		AudioManager.play_sfx("ui_click")
 
 
-func _on_journal_closed() -> void:
+func _open_workbench() -> void:
+	_pause_touch_for_modal()
+	_crafting_modal.open_modal()
+
+
+func _open_furnace() -> void:
+	_pause_touch_for_modal()
+	_furnace_modal.open_modal()
+
+
+func _open_inventory() -> void:
+	_pause_touch_for_modal()
+	_inventory_modal.open_modal()
+
+
+func _on_modal_closed() -> void:
 	if joystick != null: joystick.set_input_enabled(true)
 	if look_area != null: look_area.set_input_enabled(true)
 
@@ -415,7 +550,7 @@ func _show_toast(msg: String) -> void:
 	_toast_label.text = msg
 	_toast_panel.visible = true
 	_toast_panel.modulate.a = 1.0
-	_toast_timer = 2.4
+	_toast_timer = 2.6
 
 
 func _show_dialogue(npc_name: String, txt: String) -> void:
@@ -476,6 +611,12 @@ func _refresh_live_widgets() -> void:
 		var pp: Vector3 = poi["pos"]
 		var ang: float = atan2(pp.x - wp.x, -(pp.z - wp.z))
 		markers.append({ "angle": ang, "color": Color(1.0, 0.84, 0.22), "tag": "POI" })
+
+	var cave: Dictionary = world_manager.find_nearest_cave_world(wp.x, wp.z, 3)
+	if not cave.is_empty():
+		var cp: Vector3 = cave["pos"]
+		var c_ang: float = atan2(cp.x - wp.x, -(cp.z - wp.z))
+		markers.append({ "angle": c_ang, "color": Color(0.32, 0.92, 1.0), "tag": "CAV" })
 
 	_compass.update_compass(yaw_deg, time_str, markers)
 	if _minimap.visible:

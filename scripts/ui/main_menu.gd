@@ -81,7 +81,7 @@ func _build_ui(last_worlds: Array[Dictionary]) -> void:
 	_home_box.add_child(title)
 
 	var sub := Label.new()
-	sub.text = "v1.1.0  •  Texturas • Folhas Reais • 8 Biomas"
+	sub.text = "v1.2.0  •  Pesca • Cavernas • Mineração • Crafting"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 14)
 	sub.add_theme_color_override("font_color", Color(0.84, 0.94, 1.0, 0.92))

@@ -21,13 +21,17 @@ var bridge_boxes: Array[Dictionary] = []
 var harvestables: Array[Dictionary] = []
 var tree_canopies: Array[Dictionary] = []
 var npc_spawns_world: Array[Dictionary] = []
+var station_anchors: Array[Dictionary] = []
 var poi_data: Dictionary = {}
+var cave_data: Dictionary = {}
 
 var _grass_node: MultiMeshInstance3D
 var _grass_max_count: int = 0
 var _tree_detail_nodes: Array[MultiMeshInstance3D] = []
 var _tree_lod_node: MultiMeshInstance3D
 var _rock_node: MultiMeshInstance3D
+var _ore_node: MultiMeshInstance3D
+var _crystal_node: MultiMeshInstance3D
 var _flora_nodes: Array[MultiMeshInstance3D] = []
 var _mm_groups: Dictionary = {}
 var _harvest_map: Dictionary = {}
@@ -37,6 +41,8 @@ var _relic_id: String = ""
 var _relic_base_y: float = 0.0
 var _poi_lights: Array[OmniLight3D] = []
 var _poi_light_base_energies: Array[float] = []
+var _cave_lights: Array[OmniLight3D] = []
+var _cave_light_base_energies: Array[float] = []
 var _poi_emissive_nodes: Array[MeshInstance3D] = []
 var _anim_time: float = 0.0
 var _showing_lod: bool = false
@@ -49,7 +55,8 @@ static func compute_chunk_data(
 	grass_tufts_max: int,
 	harvested_snapshot: Dictionary,
 	ground_cells: int = 14,
-	water_cells: int = 10
+	water_cells: int = 10,
+	excavations_snapshot: Array = []
 ) -> Dictionary:
 	var chunk_sz: float = WorldGenerator.CHUNK_SIZE
 	var origin_x: float = float(coord.x) * chunk_sz
@@ -59,6 +66,15 @@ static func compute_chunk_data(
 	var h_side: int = ground_cells + 3
 
 	var nearby_pois: Array[Dictionary] = gen.get_pois_near_box(origin_x, origin_x + chunk_sz, origin_z, origin_z + chunk_sz)
+	var nearby_caves: Array[Dictionary] = gen.get_caves_near_box(origin_x, origin_x + chunk_sz, origin_z, origin_z + chunk_sz)
+
+	var local_excavations: Array = []
+	for ex in excavations_snapshot:
+		var ex_x: float = float(ex["x"])
+		var ex_z: float = float(ex["z"])
+		var ex_r: float = float(ex["radius"]) + step * 2.0
+		if ex_x + ex_r >= origin_x - step and ex_x - ex_r <= origin_x + chunk_sz + step and ex_z + ex_r >= origin_z - step and ex_z - ex_r <= origin_z + chunk_sz + step:
+			local_excavations.append(ex)
 
 	var h_grid := PackedFloat32Array()
 	h_grid.resize(h_side * h_side)
@@ -67,7 +83,7 @@ static func compute_chunk_data(
 		var wz: float = origin_z + float(gz - 1) * step
 		for gx in range(h_side):
 			var wx: float = origin_x + float(gx - 1) * step
-			h_grid[h_idx] = gen.get_height_with_pois(wx, wz, nearby_pois)
+			h_grid[h_idx] = gen.get_height_with_features(wx, wz, nearby_pois, nearby_caves, local_excavations)
 			h_idx += 1
 
 	var w_grid := PackedFloat32Array()
@@ -114,6 +130,8 @@ static func compute_chunk_data(
 			if hc > 9.5:
 				dom = WorldGenerator.Biome.SNOWY
 
+			var dry_carve: bool = gen.is_water_suppressed(wx, wz, nearby_caves, local_excavations)
+
 			var w_base: int = v_idx * WorldGenerator.BIOME_COUNT
 			for b in range(WorldGenerator.BIOME_COUNT):
 				w_grid[w_base + b] = weights[b]
@@ -125,16 +143,19 @@ static func compute_chunk_data(
 
 			ground_verts[v_idx] = Vector3(lx, hc, lz)
 			ground_norms[v_idx] = n
-			ground_cols[v_idx] = gen.get_ground_color_from_weights(weights, hc, n.y).srgb_to_linear()
+			ground_cols[v_idx] = gen.get_ground_color_from_weights(weights, hc, n.y, dry_carve).srgb_to_linear()
 			ground_uvs[v_idx] = Vector2(wx, wz) * 0.28
 
-			var sand_w: float = clampf(weights[WorldGenerator.Biome.DESERT], 0.0, 1.0)
-			if hc < WorldGenerator.WATER_LEVEL + 0.58:
-				sand_w = maxf(sand_w, clampf((WorldGenerator.WATER_LEVEL + 0.58 - hc) / 0.65, 0.0, 1.0))
-			var snow_w: float = clampf(weights[WorldGenerator.Biome.SNOWY], 0.0, 1.0)
-			if hc > 8.6:
-				snow_w = maxf(snow_w, clampf((hc - 8.6) / 2.2, 0.0, 1.0))
-			ground_uv2s[v_idx] = Vector2(sand_w, snow_w)
+			if dry_carve:
+				ground_uv2s[v_idx] = Vector2(-1.0, 0.0)
+			else:
+				var sand_w: float = clampf(weights[WorldGenerator.Biome.DESERT], 0.0, 1.0)
+				if hc < WorldGenerator.WATER_LEVEL + 0.58:
+					sand_w = maxf(sand_w, clampf((WorldGenerator.WATER_LEVEL + 0.58 - hc) / 0.65, 0.0, 1.0))
+				var snow_w: float = clampf(weights[WorldGenerator.Biome.SNOWY], 0.0, 1.0)
+				if hc > 8.6:
+					snow_w = maxf(snow_w, clampf((hc - 8.6) / 2.2, 0.0, 1.0))
+				ground_uv2s[v_idx] = Vector2(sand_w, snow_w)
 			v_idx += 1
 
 	ground_indices.resize(ground_cells * ground_cells * 6)
@@ -153,7 +174,7 @@ static func compute_chunk_data(
 			ground_indices[t_idx + 5] = i2
 			t_idx += 6
 
-	# Água condicional
+	# Água condicional (suprimida em ravinas secas, cavernas e escavações)
 	var water_verts := PackedVector3Array()
 	var water_norms := PackedVector3Array()
 	var water_uvs := PackedVector2Array()
@@ -174,6 +195,7 @@ static func compute_chunk_data(
 		for gz in range(water_cells):
 			var lz0: float = float(gz) * w_step
 			var lz1: float = lz0 + w_step
+			var wz_mid: float = origin_z + (lz0 + lz1) * 0.5
 			for gx in range(water_cells):
 				var h00: float = w_heights[gz * w_side + gx]
 				var h10: float = w_heights[gz * w_side + gx + 1]
@@ -183,6 +205,9 @@ static func compute_chunk_data(
 					continue
 				var lx0: float = float(gx) * w_step
 				var lx1: float = lx0 + w_step
+				var wx_mid: float = origin_x + (lx0 + lx1) * 0.5
+				if gen.is_water_suppressed(wx_mid, wz_mid, nearby_caves, local_excavations):
+					continue
 				var vb: int = water_verts.size()
 				water_verts.append(Vector3(lx0, WorldGenerator.WATER_LEVEL, lz0))
 				water_verts.append(Vector3(lx1, WorldGenerator.WATER_LEVEL, lz0))
@@ -208,7 +233,18 @@ static func compute_chunk_data(
 			own_poi = poi
 			break
 
+	var own_cave: Dictionary = {}
+	for cv in nearby_caves:
+		var cp: Vector3 = cv["pos"]
+		if cp.x >= origin_x and cp.x < origin_x + chunk_sz and cp.z >= origin_z and cp.z < origin_z + chunk_sz:
+			own_cave = cv
+			break
+
 	var bridge_spec: Dictionary = gen.get_river_bridge_spec(coord.x, coord.y, nearby_pois)
+	if not bridge_spec.is_empty():
+		var bwp: Vector3 = bridge_spec["world_pos"]
+		if gen.is_water_suppressed(bwp.x, bwp.z, nearby_caves, local_excavations):
+			bridge_spec = {}
 
 	# Árvores + registro das copas para folhas caindo
 	var colliders := PackedVector3Array()
@@ -247,6 +283,8 @@ static func compute_chunk_data(
 			if Vector2(wx, wz).distance_squared_to(spawn_xz) < 25.0:
 				continue
 			if _inside_any_poi(wx, wz, nearby_pois, 0.96):
+				continue
+			if gen.is_water_suppressed(wx, wz, nearby_caves, local_excavations):
 				continue
 
 			var wy: float = _sample_h_grid(h_grid, h_side, lx, lz, step, ground_cells)
@@ -317,6 +355,8 @@ static func compute_chunk_data(
 		var wz: float = origin_z + lz
 		if Vector2(wx, wz).distance_squared_to(spawn_xz) < 16.0 or _inside_any_poi(wx, wz, nearby_pois, 0.92):
 			continue
+		if gen.is_water_suppressed(wx, wz, nearby_caves, local_excavations):
+			continue
 		var wy: float = _sample_h_grid(h_grid, h_side, lx, lz, step, ground_cells)
 		if wy < WorldGenerator.WATER_LEVEL - 0.15:
 			continue
@@ -353,6 +393,159 @@ static func compute_chunk_data(
 			"collider_idx": col_idx,
 		})
 
+	# Veios de Minério (Carvão, Ferro, Ouro) e Cristais em Cavernas, Ravinas e Encostas
+	var ore_xforms: Array[Transform3D] = []
+	var ore_colors: Array[Color] = []
+	var crys_xforms: Array[Transform3D] = []
+	var crys_colors: Array[Color] = []
+	var ore_color_map := {
+		"coal": Color(0.24, 0.26, 0.30),
+		"iron_ore": Color(0.86, 0.60, 0.42),
+		"gold_ore": Color(1.0, 0.84, 0.22),
+	}
+
+	if not own_cave.is_empty():
+		var cave_rng: RandomNumberGenerator = gen.get_chunk_rng(coord.x, coord.y, 616)
+		var cpos: Vector3 = own_cave["pos"]
+		var cyaw: float = float(own_cave["yaw"])
+		var cfloor: float = float(own_cave["floor_y"])
+		var cbasis := Basis(Vector3.UP, cyaw)
+		var cave_kinds: Array[String] = ["coal", "coal", "coal", "iron_ore", "iron_ore", "iron_ore", "gold_ore", "gold_ore"]
+		for oi in range(cave_kinds.size()):
+			# Distribui pelos lados e fundo da câmara, evitando a entrada em +Z (PI * 0.5)
+			var ang: float = lerpf(-PI * 0.88, PI * 0.88, float(oi) / float(cave_kinds.size() - 1)) + PI
+			ang += cave_rng.randf_range(-0.14, 0.14)
+			var rad: float = cave_rng.randf_range(4.8, 7.6)
+			var loc_v := Vector3(sin(ang) * rad, 0.0, cos(ang) * rad)
+			if loc_v.z > 2.2 and absf(loc_v.x) < 3.4:
+				loc_v.z = -absf(loc_v.z)
+			var w_off: Vector3 = cbasis * loc_v
+			var wx: float = cpos.x + w_off.x
+			var wz: float = cpos.z + w_off.z
+			var wy: float = cfloor + 0.08
+			var lx: float = wx - origin_x
+			var lz: float = wz - origin_z
+			var hid: String = "oc_%d_%d_%d" % [coord.x, coord.y, oi]
+			var already_gone: bool = bool(harvested_snapshot.get(hid, false))
+			var sc: float = cave_rng.randf_range(0.88, 1.32)
+			var xf := Transform3D(Basis(Vector3.UP, cave_rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * cave_rng.randf_range(0.85, 1.25), sc)), Vector3(lx, wy, lz))
+			if already_gone:
+				xf = Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(lx, wy, lz))
+			var o_idx: int = ore_xforms.size()
+			var okind: String = cave_kinds[oi]
+			ore_xforms.append(xf)
+			ore_colors.append((ore_color_map[okind] as Color).srgb_to_linear())
+			var col_idx: int = colliders.size()
+			colliders.append(Vector3(wx, wz, 0.0 if already_gone else 0.58 * sc))
+			harvest_records.append({
+				"id": hid,
+				"kind": okind,
+				"world_pos": Vector3(wx, wy + 0.55, wz),
+				"mm_group": "ore",
+				"mm_idx": o_idx,
+				"collider_idx": col_idx,
+			})
+
+		for ci in range(3):
+			var c_ang: float = lerpf(-0.95, 0.95, float(ci) / 2.0) + PI
+			var c_rad: float = cave_rng.randf_range(3.6, 6.4)
+			var loc_c := Vector3(sin(c_ang) * c_rad, 0.0, cos(c_ang) * c_rad)
+			var w_off: Vector3 = cbasis * loc_c
+			var wx: float = cpos.x + w_off.x
+			var wz: float = cpos.z + w_off.z
+			var wy: float = cfloor + 0.05
+			var lx: float = wx - origin_x
+			var lz: float = wz - origin_z
+			var hid: String = "cc_%d_%d_%d" % [coord.x, coord.y, ci]
+			var already_gone: bool = bool(harvested_snapshot.get(hid, false))
+			var sc: float = cave_rng.randf_range(0.85, 1.28)
+			var xf := Transform3D(Basis(Vector3.UP, cave_rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * 1.12, sc)), Vector3(lx, wy, lz))
+			if already_gone:
+				xf = Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(lx, wy, lz))
+			var c_idx: int = crys_xforms.size()
+			var c_col := Color(0.28, 0.94, 1.0) if ci != 1 else Color(0.70, 0.46, 1.0)
+			crys_xforms.append(xf)
+			crys_colors.append(c_col.srgb_to_linear())
+			var col_idx: int = colliders.size()
+			colliders.append(Vector3(wx, wz, 0.0 if already_gone else 0.42 * sc))
+			harvest_records.append({
+				"id": hid,
+				"kind": "crystal",
+				"world_pos": Vector3(wx, wy + 0.65, wz),
+				"mm_group": "crystal",
+				"mm_idx": c_idx,
+				"collider_idx": col_idx,
+			})
+
+	var ravine_rng: RandomNumberGenerator = gen.get_chunk_rng(coord.x, coord.y, 626)
+	var rav_ore_count: int = 0
+	var cliff_ore_count: int = 0
+	for ri in range(22):
+		if rav_ore_count >= 6 and cliff_ore_count >= 2:
+			break
+		var lx: float = ravine_rng.randf_range(1.2, chunk_sz - 1.2)
+		var lz: float = ravine_rng.randf_range(1.2, chunk_sz - 1.2)
+		var wx: float = origin_x + lx
+		var wz: float = origin_z + lz
+		if Vector2(wx, wz).distance_squared_to(spawn_xz) < 16.0 or _inside_any_poi(wx, wz, nearby_pois, 0.95):
+			continue
+		var rav_f: float = gen.get_ravine_factor(wx, wz)
+		var wy: float = _sample_h_grid(h_grid, h_side, lx, lz, step, ground_cells)
+		var ny: float = _sample_scalar_grid(ny_grid, verts_side, lx, lz, step, ground_cells)
+
+		var is_ravine_spot: bool = (rav_f > 0.24 and rav_ore_count < 6)
+		var is_cliff_spot: bool = (not is_ravine_spot and cliff_ore_count < 2 and ny < 0.76 and wy > WorldGenerator.WATER_LEVEL + 1.0 and ravine_rng.randf() < 0.35)
+		if not is_ravine_spot and not is_cliff_spot:
+			continue
+
+		var hid: String = "or_%d_%d_%d" % [coord.x, coord.y, ri]
+		var already_gone: bool = bool(harvested_snapshot.get(hid, false))
+		var sc: float = ravine_rng.randf_range(0.75, 1.22)
+		var xf := Transform3D(Basis(Vector3.UP, ravine_rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * ravine_rng.randf_range(0.85, 1.2), sc)), Vector3(lx, wy + 0.05, lz))
+		if already_gone:
+			xf = Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(lx, wy, lz))
+
+		var roll_o: float = ravine_rng.randf()
+		if is_ravine_spot and wy < -1.8 and roll_o < 0.16:
+			var c_idx: int = crys_xforms.size()
+			crys_xforms.append(xf)
+			crys_colors.append(Color(0.30, 0.92, 1.0).srgb_to_linear())
+			var col_idx: int = colliders.size()
+			colliders.append(Vector3(wx, wz, 0.0 if already_gone else 0.42 * sc))
+			harvest_records.append({
+				"id": hid,
+				"kind": "crystal",
+				"world_pos": Vector3(wx, wy + 0.6, wz),
+				"mm_group": "crystal",
+				"mm_idx": c_idx,
+				"collider_idx": col_idx,
+			})
+			rav_ore_count += 1
+		else:
+			var okind: String = "coal"
+			if is_ravine_spot:
+				if wy < -1.6 and roll_o < 0.34:
+					okind = "gold_ore"
+				elif roll_o < 0.72:
+					okind = "iron_ore"
+				rav_ore_count += 1
+			else:
+				okind = "iron_ore" if roll_o < 0.42 else "coal"
+				cliff_ore_count += 1
+			var o_idx: int = ore_xforms.size()
+			ore_xforms.append(xf)
+			ore_colors.append((ore_color_map[okind] as Color).srgb_to_linear())
+			var col_idx: int = colliders.size()
+			colliders.append(Vector3(wx, wz, 0.0 if already_gone else 0.55 * sc))
+			harvest_records.append({
+				"id": hid,
+				"kind": okind,
+				"world_pos": Vector3(wx, wy + 0.52, wz),
+				"mm_group": "ore",
+				"mm_idx": o_idx,
+				"collider_idx": col_idx,
+			})
+
 	# Flora secundária
 	var flora_rng: RandomNumberGenerator = gen.get_chunk_rng(coord.x, coord.y, 404)
 	var flower_xforms: Array[Transform3D] = []
@@ -383,6 +576,8 @@ static func compute_chunk_data(
 		var wx: float = origin_x + lx
 		var wz: float = origin_z + lz
 		if _inside_any_poi(wx, wz, nearby_pois, 0.88):
+			continue
+		if gen.is_water_suppressed(wx, wz, nearby_caves, local_excavations):
 			continue
 		var wy: float = _sample_h_grid(h_grid, h_side, lx, lz, step, ground_cells)
 		var biome: int = _sample_dom_grid(dom_grid, verts_side, lx, lz, step)
@@ -477,6 +672,8 @@ static func compute_chunk_data(
 
 		if _inside_any_poi(wx, wz, nearby_pois, 0.82):
 			continue
+		if gen.is_water_suppressed(wx, wz, nearby_caves, local_excavations):
+			continue
 
 		var wy: float = _sample_h_grid(h_grid, h_side, lx, lz, step, ground_cells)
 		if wy < WorldGenerator.WATER_LEVEL + 0.22:
@@ -552,6 +749,10 @@ static func compute_chunk_data(
 		"lod_customs": lod_customs,
 		"rock_xforms": rock_xforms,
 		"rock_colors": rock_colors,
+		"ore_xforms": ore_xforms,
+		"ore_colors": ore_colors,
+		"crys_xforms": crys_xforms,
+		"crys_colors": crys_colors,
 		"flower_xforms": flower_xforms,
 		"flower_cols": flower_cols,
 		"flower_cust": flower_cust,
@@ -567,6 +768,7 @@ static func compute_chunk_data(
 		"colliders": colliders,
 		"harvestables": harvest_records,
 		"poi": own_poi,
+		"cave": own_cave,
 		"bridge_spec": bridge_spec,
 	}
 
@@ -757,6 +959,34 @@ func apply_chunk_data(
 		_rock_node = rnode
 		_mm_groups["rock"] = rmm
 
+	# Ore Veins MultiMesh (Carvão, Ferro, Ouro)
+	var o_xf: Array = data["ore_xforms"]
+	if not o_xf.is_empty():
+		var omm := _create_multimesh(meshes.ore_vein_mesh, o_xf, data["ore_colors"], [])
+		var onode := MultiMeshInstance3D.new()
+		onode.name = "OreMultiMesh"
+		onode.multimesh = omm
+		onode.material_override = mats.get("ore", mats["rock"])
+		onode.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		onode.custom_aabb = AABB(Vector3(-12.0, float(data["min_y"]) - 4.0, -12.0), Vector3(chunk_sz + 24.0, maxf(float(data["max_y"]) - float(data["min_y"]), 4.0) + 10.0, chunk_sz + 24.0))
+		add_child(onode)
+		_ore_node = onode
+		_mm_groups["ore"] = omm
+
+	# Glowing Crystals MultiMesh
+	var c_xf: Array = data["crys_xforms"]
+	if not c_xf.is_empty():
+		var cmm := _create_multimesh(meshes.crystal_mesh, c_xf, data["crys_colors"], [])
+		var cnode := MultiMeshInstance3D.new()
+		cnode.name = "CrystalMultiMesh"
+		cnode.multimesh = cmm
+		cnode.material_override = mats.get("crystal", mats["rock"])
+		cnode.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cnode.custom_aabb = AABB(Vector3(-12.0, float(data["min_y"]) - 4.0, -12.0), Vector3(chunk_sz + 24.0, maxf(float(data["max_y"]) - float(data["min_y"]), 4.0) + 10.0, chunk_sz + 24.0))
+		add_child(cnode)
+		_crystal_node = cnode
+		_mm_groups["crystal"] = cmm
+
 	# Secondary flora usando shader dedicado mats["flora"]
 	var flora_mat: Material = mats.get("flora", mats["tree"])
 	_add_flora_node("FlowerMM", "flower", meshes.flower_mesh, data["flower_xforms"], data["flower_cols"], data["flower_cust"], flora_mat, data, chunk_sz)
@@ -798,6 +1028,15 @@ func apply_chunk_data(
 				"poi_title": str(p["title"]),
 			})
 
+		var poi_stations: Array = built.get("stations", [])
+		for st_entry in poi_stations:
+			var st_loc: Vector3 = st_entry["local_pos"]
+			var st_world: Vector3 = pp + yaw_basis * st_loc
+			station_anchors.append({
+				"kind": str(st_entry["kind"]),
+				"world_pos": st_world,
+			})
+
 		var relic_loc: Vector3 = built["relic_local_pos"]
 		if relic_loc != Vector3.INF:
 			var rid: String = "relic_%s" % str(p["id"])
@@ -818,6 +1057,27 @@ func apply_chunk_data(
 				})
 				_harvest_map[rid] = harvestables[harvestables.size() - 1]
 
+	# Caverna procedural (teto abobadado rochoso, estalactites, pórtico de mina e tochas)
+	var cv: Dictionary = data["cave"]
+	if not cv.is_empty():
+		cave_data = cv
+		var built_c: Dictionary = struct_meshes.build_cave_shell_node(cv)
+		var cave_root: Node3D = built_c["root"]
+		var cp: Vector3 = cv["pos"]
+		cave_root.position = Vector3(cp.x - ox, cp.y, cp.z - oz)
+		add_child(cave_root)
+
+		var c_yaw_basis := Basis(Vector3.UP, float(cv.get("yaw", 0.0)))
+		var c_cols: PackedVector3Array = built_c["colliders"]
+		for cc in c_cols:
+			var c_off: Vector3 = c_yaw_basis * Vector3(cc.x, 0.0, cc.y)
+			static_colliders.append(Vector3(cp.x + c_off.x, cp.z + c_off.z, cc.z))
+
+		for cl in built_c["lights"]:
+			if cl is OmniLight3D:
+				_cave_lights.append(cl)
+				_cave_light_base_energies.append(cl.light_energy)
+
 	# Ponte sobre rio
 	var bspec: Dictionary = data["bridge_spec"]
 	if not bspec.is_empty():
@@ -832,10 +1092,13 @@ func apply_chunk_data(
 	var max_y: float = float(data["max_y"])
 	if not p.is_empty():
 		max_y = maxf(max_y, (p["pos"] as Vector3).y + 8.5)
+	if not cv.is_empty():
+		min_y = minf(min_y, float(cv["floor_y"]) - 1.0)
+		max_y = maxf(max_y, (cv["pos"] as Vector3).y + 5.5)
 	local_min_max_y = Vector2(min_y, max_y)
 	var half: float = chunk_sz * 0.5
 	var half_h: float = maxf((max_y - min_y) * 0.5 + 1.0, 2.5)
-	bounding_radius = sqrt(half * half + half * half + half_h * half_h)
+	bounding_radius = sqrt(half * half + half * half + half_h * half_h) + (12.0 if not cv.is_empty() else 0.0)
 	refresh_origin(world_origin_offset)
 
 
@@ -898,6 +1161,11 @@ func update_animations(delta: float, night_factor: float) -> void:
 		for i in range(_poi_lights.size()):
 			var l: OmniLight3D = _poi_lights[i]
 			l.light_energy = _poi_light_base_energies[i] * light_mult
+	if not _cave_lights.is_empty():
+		var flicker: float = 0.92 + sin(_anim_time * 7.3) * 0.08 + sin(_anim_time * 13.1) * 0.04
+		for i in range(_cave_lights.size()):
+			var cl: OmniLight3D = _cave_lights[i]
+			cl.light_energy = _cave_light_base_energies[i] * flicker
 	if not _poi_emissive_nodes.is_empty():
 		var mat: StandardMaterial3D = _poi_emissive_nodes[0].material_override as StandardMaterial3D
 		if mat != null:

@@ -34,8 +34,9 @@ void fragment() {
 		detail_tex = texture(tex_grass, v_tex_uv).rgb;
 	} else {
 		float w_sand = clamp(v_weights.x, 0.0, 1.0);
-		float w_snow = clamp(v_weights.y, 0.0, 1.0);
-		float w_rock = clamp((0.82 - v_normal_y) / 0.24, 0.0, 1.0);
+		float force_rock = clamp(-v_weights.x, 0.0, 1.0);
+		float w_snow = clamp(v_weights.y, 0.0, 1.0) * (1.0 - force_rock);
+		float w_rock = max(clamp((0.82 - v_normal_y) / 0.24, 0.0, 1.0), force_rock);
 		float w_grass = max(1.0 - max(w_sand, max(w_snow, w_rock)), 0.0);
 
 		float sum_w = max(w_grass + w_sand + w_rock + w_snow, 0.001);

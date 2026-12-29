@@ -77,6 +77,10 @@ func _synthesize_all_clips() -> void:
 	_sfx_streams["build"] = _make_build_sound()
 	_sfx_streams["discover"] = _make_chord_blip([392.0, 523.25, 659.25, 783.99], 0.55, 0.20)
 	_sfx_streams["ui_click"] = _make_tone_sweep(0.055, 620.0, 480.0, 0.12)
+	_sfx_streams["dig"] = _make_filtered_noise(0.18, 0.18, 0.42, 0.85, false)
+	_sfx_streams["cast"] = _make_tone_sweep(0.20, 290.0, 680.0, 0.16)
+	_sfx_streams["fish_bite"] = _make_chord_blip([880.0, 1174.66, 1318.5], 0.34, 0.24)
+	_sfx_streams["smelt"] = _make_chord_blip([440.0, 554.37, 659.25, 880.0], 0.42, 0.20)
 
 	_sfx_streams["amb_wind"] = _make_wind_loop(3.0, 0.08, 0.20)
 	_sfx_streams["amb_water"] = _make_water_loop(2.6, 0.22)

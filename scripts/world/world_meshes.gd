@@ -22,6 +22,8 @@ var bush_mesh: ArrayMesh
 var mushroom_mesh: ArrayMesh
 var lilypad_mesh: ArrayMesh
 var falling_leaf_mesh: ArrayMesh
+var ore_vein_mesh: ArrayMesh
+var crystal_mesh: ArrayMesh
 
 
 func _init(init_quality: int = 1) -> void:
@@ -40,6 +42,8 @@ func rebuild_for_polygon_quality(tier: int) -> void:
 	birch_tree_mesh = _build_birch_tree_mesh(polygon_quality)
 	tree_lod_mesh = _build_tree_lod_mesh()
 	rock_mesh = _build_rock_mesh(polygon_quality)
+	ore_vein_mesh = _build_ore_vein_mesh(polygon_quality)
+	crystal_mesh = _build_crystal_mesh()
 	flower_mesh = _build_flower_mesh(polygon_quality)
 	bush_mesh = _build_bush_mesh(polygon_quality)
 	mushroom_mesh = _build_mushroom_mesh(polygon_quality)
@@ -363,6 +367,48 @@ func _build_rock_mesh(tier: int) -> ArrayMesh:
 	flat_st.create_from(mesh, 0)
 	flat_st.generate_normals()
 	return flat_st.commit()
+
+
+func _build_ore_vein_mesh(tier: int) -> ArrayMesh:
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.78
+	sphere.height = 1.25
+	sphere.radial_segments = 5 if tier == 0 else (7 if tier == 1 else 10)
+	sphere.rings = 3 if tier == 0 else (4 if tier == 1 else 6)
+
+	var st := SurfaceTool.new()
+	st.create_from(sphere, 0)
+	var mesh: ArrayMesh = st.commit()
+
+	var mdt := MeshDataTool.new()
+	mdt.create_from_surface(mesh, 0)
+	for i in range(mdt.get_vertex_count()):
+		var v: Vector3 = mdt.get_vertex(i)
+		var j: float = sin(v.x * 5.2 + 0.9) * cos(v.z * 4.8 - 0.5) * 0.22 + cos(v.y * 6.0) * 0.10
+		v *= (1.0 + j)
+		if v.y < 0.0:
+			v.y *= 0.45
+		mdt.set_vertex(i, v)
+		mdt.set_vertex_uv(i, Vector2(v.x * 0.9 + 0.5, v.y * 0.9 + v.z * 0.5))
+		mdt.set_vertex_color(i, Color(1.0, 1.0, 1.0, 1.0))
+
+	mesh.clear_surfaces()
+	mdt.commit_to_surface(mesh)
+
+	var flat_st := SurfaceTool.new()
+	flat_st.create_from(mesh, 0)
+	flat_st.generate_normals()
+	return flat_st.commit()
+
+
+func _build_crystal_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# 3 pontas prismáticas anguladas formando um aglomerado de cristal luminoso.
+	_append_prism_uv2(st, Vector3(0.0, -0.05, 0.0), Vector3(0.10, 0.0, -0.08), 0.22, 0.02, 1.15, 5, 0.0, 1.2, 1.0)
+	_append_prism_uv2(st, Vector3(0.24, -0.05, 0.14), Vector3(-0.28, 0.5, -0.34), 0.16, 0.02, 0.85, 5, 0.0, 1.2, 1.0)
+	_append_prism_uv2(st, Vector3(-0.22, -0.05, -0.16), Vector3(0.32, -0.4, 0.30), 0.15, 0.02, 0.78, 5, 0.0, 1.2, 1.0)
+	return st.commit()
 
 
 func _build_flower_mesh(tier: int) -> ArrayMesh:

@@ -22,6 +22,8 @@ const TEXTURE_PATHS := {
 	"roof_shingles": "res://assets/textures/roof_shingles.png",
 	"cloth_weave": "res://assets/textures/cloth_weave.png",
 	"water_normal": "res://assets/textures/water_normal.png",
+	"ore_rock": "res://assets/textures/ore_rock.png",
+	"workbench_top": "res://assets/textures/workbench_top.png",
 }
 
 const SMALL_TEX_KEYS := ["falling_leaf", "grass_blade"]

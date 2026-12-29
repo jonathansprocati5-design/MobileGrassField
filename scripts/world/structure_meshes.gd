@@ -9,7 +9,10 @@ var wood_mat: StandardMaterial3D
 var stone_mat: StandardMaterial3D
 var roof_mat: StandardMaterial3D
 var cloth_mat: StandardMaterial3D
+var bench_top_mat: StandardMaterial3D
+var cave_rock_mat: StandardMaterial3D
 var emissive_mat: StandardMaterial3D
+var ember_mat: StandardMaterial3D
 
 
 func _init() -> void:
@@ -17,6 +20,12 @@ func _init() -> void:
 	stone_mat = _make_tex_mat()
 	roof_mat = _make_tex_mat()
 	cloth_mat = _make_tex_mat()
+	bench_top_mat = _make_tex_mat()
+	bench_top_mat.roughness = 0.80
+
+	cave_rock_mat = _make_tex_mat()
+	cave_rock_mat.roughness = 0.96
+	cave_rock_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	emissive_mat = StandardMaterial3D.new()
 	emissive_mat.albedo_color = Color(1.0, 0.80, 0.36)
@@ -24,6 +33,13 @@ func _init() -> void:
 	emissive_mat.emission = Color(1.0, 0.72, 0.25)
 	emissive_mat.emission_energy_multiplier = 0.0
 	emissive_mat.roughness = 0.4
+
+	ember_mat = StandardMaterial3D.new()
+	ember_mat.albedo_color = Color(1.0, 0.56, 0.14)
+	ember_mat.emission_enabled = true
+	ember_mat.emission = Color(1.0, 0.46, 0.10)
+	ember_mat.emission_energy_multiplier = 2.4
+	ember_mat.roughness = 0.35
 
 	apply_textures()
 
@@ -43,6 +59,8 @@ func apply_textures() -> void:
 	stone_mat.albedo_texture = TextureLibrary.get_tex("stone_bricks")
 	roof_mat.albedo_texture = TextureLibrary.get_tex("roof_shingles")
 	cloth_mat.albedo_texture = TextureLibrary.get_tex("cloth_weave")
+	bench_top_mat.albedo_texture = TextureLibrary.get_tex("workbench_top")
+	cave_rock_mat.albedo_texture = TextureLibrary.get_tex("terrain_rock")
 
 
 func build_poi_node(poi: Dictionary) -> Dictionary:
@@ -140,6 +158,21 @@ func _build_village(poi: Dictionary) -> Dictionary:
 
 	_commit_sts(root, sts, "Village")
 
+	# Bancada de Trabalho e Fornalha públicas na praça da vila!
+	var wb_pos := Vector3(-2.6, 0.0, 2.8)
+	var fn_pos := Vector3(-4.5, 0.0, 2.5)
+	var wb_node := build_player_structure("workbench")
+	wb_node.position = wb_pos
+	wb_node.rotation.y = 0.25
+	root.add_child(wb_node)
+	cols.append(Vector3(wb_pos.x, wb_pos.z, 0.85))
+
+	var fn_node := build_player_structure("furnace")
+	fn_node.position = fn_pos
+	fn_node.rotation.y = 0.30
+	root.add_child(fn_node)
+	cols.append(Vector3(fn_pos.x, fn_pos.z, 0.92))
+
 	var blades := _make_windmill_blades()
 	blades.position = wm_pos + Vector3(0.0, 4.6, 1.58)
 	root.add_child(blades)
@@ -155,6 +188,10 @@ func _build_village(poi: Dictionary) -> Dictionary:
 		"lights": lights,
 		"emissive_nodes": emissive_nodes,
 		"npc_spawns": npc_spawns,
+		"stations": [
+			{ "kind": "workbench", "local_pos": wb_pos },
+			{ "kind": "furnace", "local_pos": fn_pos },
+		],
 		"relic_local_pos": Vector3(-1.5, 1.35, 4.2) if bool(poi.get("has_relic", false)) else Vector3.INF,
 	}
 
@@ -184,6 +221,21 @@ func _build_forest_camp(poi: Dictionary) -> Dictionary:
 	cols.append(Vector3(0.0, 2.0, 0.65))
 
 	_commit_sts(root, sts, "ForestCamp")
+
+	var wb_pos := Vector3(2.6, 0.0, 2.6)
+	var fn_pos := Vector3(4.4, 0.0, 2.1)
+	var wb_node := build_player_structure("workbench")
+	wb_node.position = wb_pos
+	wb_node.rotation.y = -0.4
+	root.add_child(wb_node)
+	cols.append(Vector3(wb_pos.x, wb_pos.z, 0.85))
+
+	var fn_node := build_player_structure("furnace")
+	fn_node.position = fn_pos
+	fn_node.rotation.y = -0.5
+	root.add_child(fn_node)
+	cols.append(Vector3(fn_pos.x, fn_pos.z, 0.92))
+
 	root.add_child(_make_fire_fx(Vector3(0.0, 0.22, 2.0)))
 	var light := _make_warm_light(Vector3(0.0, 1.1, 2.0), 10.0, 1.8)
 	root.add_child(light)
@@ -196,6 +248,10 @@ func _build_forest_camp(poi: Dictionary) -> Dictionary:
 		"lights": lights,
 		"emissive_nodes": [],
 		"npc_spawns": [Vector3(1.8, 0.0, 1.2)],
+		"stations": [
+			{ "kind": "workbench", "local_pos": wb_pos },
+			{ "kind": "furnace", "local_pos": fn_pos },
+		],
 		"relic_local_pos": Vector3(4.8, 5.3, -2.0) if bool(poi.get("has_relic", false)) else Vector3.INF,
 	}
 
@@ -432,10 +488,256 @@ func build_relic_node() -> Node3D:
 	return root
 
 
+func build_cave_shell_node(cave: Dictionary) -> Dictionary:
+	var root := Node3D.new()
+	root.name = "CaveShell"
+	root.rotation.y = float(cave.get("yaw", 0.0))
+
+	var cp: Vector3 = cave["pos"]
+	var floor_rel: float = float(cave["floor_y"]) - cp.y
+	var ch_r: float = float(cave.get("chamber_radius", 9.8))
+	var dome_r: float = ch_r + 2.2
+	var apex_y: float = maxf(floor_rel + 5.7, 1.35)
+
+	var cols := PackedVector3Array()
+	var lights: Array[OmniLight3D] = []
+
+	var rock_st := SurfaceTool.new()
+	rock_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var wood_st := SurfaceTool.new()
+	wood_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var segs: int = 16
+	var rings: int = 5
+	# Elevações do domo rochoso (de baixo para o topo)
+	var ring_r := [dome_r * 1.06, dome_r * 0.98, dome_r * 0.84, dome_r * 0.54, 0.0]
+	var ring_y := [floor_rel - 0.9, floor_rel + 2.1, floor_rel + 4.1, apex_y - 0.55, apex_y]
+	var ring_cols := [
+		Color(0.30, 0.32, 0.36),
+		Color(0.36, 0.38, 0.42),
+		Color(0.42, 0.44, 0.47),
+		Color(0.48, 0.50, 0.52),
+		Color(0.50, 0.52, 0.53),
+	]
+
+	var pts: Array = []
+	for ri in range(rings):
+		var row: Array[Vector3] = []
+		for si in range(segs):
+			var ang: float = float(si) * TAU / float(segs)
+			var jitter: float = 1.0 + sin(ang * 3.0 + float(ri) * 1.7) * 0.06 + cos(ang * 5.0 - float(ri)) * 0.04
+			var rr: float = float(ring_r[ri]) * (jitter if ri < rings - 1 else 1.0)
+			var yy: float = float(ring_y[ri]) + (sin(ang * 4.0 + float(ri)) * 0.22 if ri > 0 and ri < rings - 1 else 0.0)
+			row.append(Vector3(sin(ang) * rr, yy, cos(ang) * rr))
+		pts.append(row)
+
+	for ri in range(rings - 1):
+		var c_bot: Color = (ring_cols[ri] as Color).srgb_to_linear()
+		var c_top: Color = (ring_cols[ri + 1] as Color).srgb_to_linear()
+		for si in range(segs):
+			var sn: int = (si + 1) % segs
+			var ang_mid: float = wrapf((float(si) + 0.5) * TAU / float(segs), -PI, PI)
+			# Deixa boca de entrada larga aberta em +Z (ang_mid próximo de 0)
+			if ri <= 1 and absf(ang_mid) < 0.42:
+				continue
+			var p00: Vector3 = pts[ri][si]
+			var p10: Vector3 = pts[ri][sn]
+			var p01: Vector3 = pts[ri + 1][si]
+			var p11: Vector3 = pts[ri + 1][sn]
+			if ri == rings - 2:
+				_tri_uv(rock_st, p00, p10, p01, Vector2(0.0, 1.0), Vector2(1.4, 1.0), Vector2(0.7, 0.0), c_top)
+			else:
+				_quad_uv(rock_st, p00, p10, p11, p01, c_bot.lerp(c_top, 0.5), 1.6, 1.2)
+
+	# Túnel/Arco rochoso de entrada cobrindo a rampa em +Z (z = 7.4 até 12.6)
+	var arch_z := [7.4, 9.8, 12.4]
+	var arch_base_y := [floor_rel + 0.4, floor_rel + 1.6, -0.3]
+	var arch_top_y := [floor_rel + 4.4, floor_rel + 4.8, 2.35]
+	var arch_half_w := [3.8, 3.6, 3.4]
+	var arch_c := Color(0.38, 0.40, 0.43).srgb_to_linear()
+	for ai in range(arch_z.size() - 1):
+		var z0: float = float(arch_z[ai])
+		var z1: float = float(arch_z[ai + 1])
+		var w0: float = float(arch_half_w[ai])
+		var w1: float = float(arch_half_w[ai + 1])
+		var by0: float = float(arch_base_y[ai])
+		var by1: float = float(arch_base_y[ai + 1])
+		var ty0: float = float(arch_top_y[ai])
+		var ty1: float = float(arch_top_y[ai + 1])
+		# Parede esquerda, teto inclinado e parede direita do portal
+		_quad_uv(rock_st, Vector3(-w0, by0 - 1.2, z0), Vector3(-w1, by1 - 1.2, z1), Vector3(-w1 * 0.85, ty1, z1), Vector3(-w0 * 0.85, ty0, z0), arch_c, 1.2, 1.2)
+		_quad_uv(rock_st, Vector3(w1, by1 - 1.2, z1), Vector3(w0, by0 - 1.2, z0), Vector3(w0 * 0.85, ty0, z0), Vector3(w1 * 0.85, ty1, z1), arch_c, 1.2, 1.2)
+		_quad_uv(rock_st, Vector3(-w0 * 0.85, ty0, z0), Vector3(-w1 * 0.85, ty1, z1), Vector3(w1 * 0.85, ty1, z1), Vector3(w0 * 0.85, ty0, z0), arch_c, 1.8, 1.2)
+
+	# Estalactites penduradas no teto da caverna
+	for st_i in range(10):
+		var s_ang: float = float(st_i) * (TAU / 10.0) + 0.35
+		var s_rad: float = 2.4 + float(st_i % 3) * 1.9
+		var sx: float = sin(s_ang) * s_rad
+		var sz: float = cos(s_ang) * s_rad
+		if sz > 5.0 and absf(sx) < 3.0:
+			continue
+		var s_len: float = 0.85 + float(st_i % 4) * 0.22
+		var base_h: float = apex_y - 0.45 - (s_rad / dome_r) * 1.15
+		_add_pyramid_inv(rock_st, Vector3(sx, base_h, sz), 0.28, s_len, Color(0.46, 0.48, 0.52))
+
+	# Pórtico de madeira da entrada da mina (vigas + pilares)
+	var timber_col := Color(0.54, 0.36, 0.22)
+	var beam_col := Color(0.62, 0.42, 0.25)
+	for frame_i in range(2):
+		var fz: float = 12.1 if frame_i == 0 else 9.0
+		var fy_bot: float = -0.5 if frame_i == 0 else floor_rel + 1.1
+		var fy_top: float = 2.15 if frame_i == 0 else floor_rel + 4.35
+		var f_h: float = maxf(fy_top - fy_bot, 2.6)
+		var f_mid: float = fy_bot + f_h * 0.5
+		_add_box(wood_st, Vector3(-3.0, f_mid, fz), Vector3(0.38, f_h, 0.38), timber_col)
+		_add_box(wood_st, Vector3(3.0, f_mid, fz), Vector3(0.38, f_h, 0.38), timber_col)
+		_add_box(wood_st, Vector3(0.0, fy_top, fz), Vector3(6.6, 0.38, 0.42), beam_col)
+
+	rock_st.generate_normals()
+	var rock_mi := MeshInstance3D.new()
+	rock_mi.name = "CaveVaultMesh"
+	rock_mi.mesh = rock_st.commit()
+	rock_mi.material_override = cave_rock_mat
+	rock_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	root.add_child(rock_mi)
+
+	wood_st.generate_normals()
+	var wood_mi := MeshInstance3D.new()
+	wood_mi.name = "CaveBeamsMesh"
+	wood_mi.mesh = wood_st.commit()
+	wood_mi.material_override = wood_mat
+	wood_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	root.add_child(wood_mi)
+
+	# Tochas iluminando a entrada e luz ciano dos cristais no fundo da caverna
+	for side_x in [-2.72, 2.72]:
+		var torch_stick := _make_torch_visual(Vector3(side_x, 1.35, 11.85), side_x < 0.0)
+		root.add_child(torch_stick)
+	var entrance_light := _make_warm_light(Vector3(0.0, 1.9, 11.2), 16.0, 2.4)
+	root.add_child(entrance_light)
+	lights.append(entrance_light)
+
+	var mid_light := _make_warm_light(Vector3(0.0, floor_rel + 3.1, 2.8), 15.0, 2.0)
+	root.add_child(mid_light)
+	lights.append(mid_light)
+
+	var crystal_light := _make_warm_light(Vector3(0.0, floor_rel + 2.6, -3.8), 16.0, 2.1)
+	crystal_light.light_color = Color(0.36, 0.90, 1.0)
+	root.add_child(crystal_light)
+	lights.append(crystal_light)
+
+	# Colisores ao redor das paredes da caverna deixando a entrada em +Z livre
+	var col_segs: int = 14
+	for ci in range(col_segs):
+		var c_ang: float = float(ci) * TAU / float(col_segs)
+		if absf(wrapf(c_ang, -PI, PI)) < 0.44:
+			continue
+		cols.append(Vector3(sin(c_ang) * (ch_r + 0.2), cos(c_ang) * (ch_r + 0.2), 1.65))
+	cols.append(Vector3(-3.0, 12.1, 0.45))
+	cols.append(Vector3(3.0, 12.1, 0.45))
+
+	return {
+		"root": root,
+		"colliders": cols,
+		"lights": lights,
+	}
+
+
+func _make_torch_visual(pos: Vector3, tilt_left: bool) -> Node3D:
+	var holder := Node3D.new()
+	holder.position = pos
+	holder.rotation.z = -0.35 if tilt_left else 0.35
+	var bm_s := BoxMesh.new()
+	bm_s.size = Vector3(0.10, 0.62, 0.10)
+	var stick := MeshInstance3D.new()
+	stick.mesh = bm_s
+	stick.material_override = wood_mat
+	holder.add_child(stick)
+
+	var bm_f := BoxMesh.new()
+	bm_f.size = Vector3(0.16, 0.20, 0.16)
+	var flame := MeshInstance3D.new()
+	flame.mesh = bm_f
+	flame.position = Vector3(0.0, 0.38, 0.0)
+	flame.material_override = ember_mat
+	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holder.add_child(flame)
+	return holder
+
+
 func build_player_structure(kind: String) -> Node3D:
 	var root := Node3D.new()
 	var sts := _new_sts()
 	match kind:
+		"workbench":
+			root.name = "PlayerWorkbench"
+			var leg_col := Color(0.50, 0.33, 0.19)
+			var frame_col := Color(0.64, 0.44, 0.26)
+			for sx in [-0.52, 0.52]:
+				for sz in [-0.40, 0.40]:
+					_add_box(sts["wood"], Vector3(sx, 0.42, sz), Vector3(0.14, 0.84, 0.14), leg_col)
+			# Prateleira inferior + estrutura do tampo
+			_add_box(sts["wood"], Vector3(0.0, 0.24, 0.0), Vector3(1.12, 0.08, 0.84), leg_col)
+			_add_box(sts["wood"], Vector3(0.0, 0.86, 0.0), Vector3(1.30, 0.12, 1.00), frame_col)
+			# Martelinho decorativo em cima da bancada
+			_add_box_rot(sts["wood"], Vector3(0.36, 0.96, 0.18), 0.45, Vector3(0.07, 0.06, 0.32), Color(0.72, 0.54, 0.32))
+			_add_box_rot(sts["stone"], Vector3(0.42, 0.97, 0.04), 0.45, Vector3(0.18, 0.10, 0.10), Color(0.55, 0.58, 0.62))
+			_commit_sts(root, sts, "Workbench")
+
+			# Tampo com textura workbench_top (grade de crafting + ferramentas)
+			var top_st := SurfaceTool.new()
+			top_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var tc := Color(0.95, 0.90, 0.82).srgb_to_linear()
+			_quad_uv(top_st, Vector3(-0.62, 0.925, 0.47), Vector3(0.62, 0.925, 0.47), Vector3(0.62, 0.925, -0.47), Vector3(-0.62, 0.925, -0.47), tc, 1.0, 1.0)
+			top_st.generate_normals()
+			var top_mi := MeshInstance3D.new()
+			top_mi.name = "WorkbenchTop"
+			top_mi.mesh = top_st.commit()
+			top_mi.material_override = bench_top_mat
+			top_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			root.add_child(top_mi)
+		"furnace":
+			root.name = "PlayerFurnace"
+			var st_dark := Color(0.48, 0.50, 0.54)
+			var st_mid := Color(0.62, 0.64, 0.68)
+			# Base, laterais, fundo, topo e chaminé da fornalha em tijolos de pedra
+			_add_box(sts["stone"], Vector3(0.0, 0.16, 0.0), Vector3(1.36, 0.32, 1.24), st_dark)
+			_add_box(sts["stone"], Vector3(-0.46, 0.72, 0.0), Vector3(0.36, 0.86, 1.14), st_mid)
+			_add_box(sts["stone"], Vector3(0.46, 0.72, 0.0), Vector3(0.36, 0.86, 1.14), st_mid)
+			_add_box(sts["stone"], Vector3(0.0, 0.72, -0.34), Vector3(0.68, 0.86, 0.46), st_dark)
+			_add_box(sts["stone"], Vector3(0.0, 1.26, 0.0), Vector3(1.32, 0.28, 1.20), st_mid)
+			_add_box(sts["stone"], Vector3(0.0, 1.78, -0.10), Vector3(0.64, 0.86, 0.64), st_dark)
+			_add_box(sts["stone"], Vector3(0.0, 2.24, -0.10), Vector3(0.76, 0.14, 0.76), st_mid)
+			_commit_sts(root, sts, "Furnace")
+
+			# Brasas incandescentes dentro da boca da fornalha
+			var ember_box := BoxMesh.new()
+			ember_box.size = Vector3(0.56, 0.22, 0.50)
+			var ember_mi := MeshInstance3D.new()
+			ember_mi.name = "FurnaceEmbers"
+			ember_mi.mesh = ember_box
+			ember_mi.position = Vector3(0.0, 0.42, 0.18)
+			ember_mi.material_override = ember_mat
+			ember_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(ember_mi)
+
+			root.add_child(_make_fire_fx(Vector3(0.0, 0.46, 0.26)))
+			root.add_child(_make_warm_light(Vector3(0.0, 0.85, 0.75), 11.0, 2.0))
+		"torch":
+			root.name = "PlayerTorch"
+			_add_box(sts["wood"], Vector3(0.0, 0.65, 0.0), Vector3(0.11, 1.30, 0.11), Color(0.52, 0.34, 0.20))
+			_add_box(sts["stone"], Vector3(0.0, 1.24, 0.0), Vector3(0.16, 0.10, 0.16), Color(0.32, 0.34, 0.38))
+			_commit_sts(root, sts, "Torch")
+			var fl_mesh := BoxMesh.new()
+			fl_mesh.size = Vector3(0.18, 0.22, 0.18)
+			var fl_mi := MeshInstance3D.new()
+			fl_mi.mesh = fl_mesh
+			fl_mi.position = Vector3(0.0, 1.40, 0.0)
+			fl_mi.material_override = ember_mat
+			fl_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(fl_mi)
+			root.add_child(_make_warm_light(Vector3(0.0, 1.55, 0.0), 13.5, 2.3))
 		"campfire":
 			root.name = "PlayerCampfire"
 			_add_campfire_geometry(sts, Vector3.ZERO)

@@ -54,6 +54,10 @@ var _generation_id: int = 0
 
 var _player_colliders: Array[Dictionary] = []
 var _player_bridges: Array[Dictionary] = []
+var _excavations: Array = []
+
+var ore_material: StandardMaterial3D
+var crystal_material: StandardMaterial3D
 
 var _polygon_quality: int = 1
 var _grass_density_scale: float = 0.90
@@ -65,6 +69,8 @@ var _wind_multiplier: float = 1.0
 var _wind_speed: float = 1.9
 var _interaction_strength: float = 0.80
 var _elapsed_time: float = 0.0
+var _water_time: float = 0.0
+var _water_wave_speed: float = 1.0
 var _stepped_sim_time: float = 0.0
 var _step_accumulator: float = 0.0
 var _night_factor: float = 0.0
@@ -121,6 +127,19 @@ func _ensure_materials() -> void:
 		rm.roughness = 0.94
 		rm.metallic = 0.0
 		rock_material = rm
+	if ore_material == null:
+		ore_material = StandardMaterial3D.new()
+		ore_material.vertex_color_use_as_albedo = true
+		ore_material.roughness = 0.68
+		ore_material.metallic = 0.28
+	if crystal_material == null:
+		crystal_material = StandardMaterial3D.new()
+		crystal_material.vertex_color_use_as_albedo = true
+		crystal_material.emission_enabled = true
+		crystal_material.emission = Color(0.28, 0.86, 1.0)
+		crystal_material.emission_energy_multiplier = 0.95
+		crystal_material.roughness = 0.22
+		crystal_material.metallic = 0.14
 
 	_materials = {
 		"plain": plain_material,
@@ -128,7 +147,9 @@ func _ensure_materials() -> void:
 		"grass": grass_material,
 		"tree": tree_material,
 		"flora": flora_material,
-		"rock": rock_material
+		"rock": rock_material,
+		"ore": ore_material,
+		"crystal": crystal_material,
 	}
 
 
@@ -168,6 +189,9 @@ func _apply_textures_to_materials() -> void:
 
 	if rock_material is StandardMaterial3D:
 		(rock_material as StandardMaterial3D).albedo_texture = TextureLibrary.get_tex("terrain_rock")
+
+	if ore_material != null:
+		ore_material.albedo_texture = TextureLibrary.get_tex("ore_rock")
 
 	if _struct_meshes != null:
 		_struct_meshes.apply_textures()
@@ -235,10 +259,11 @@ func _rebuild_loaded_chunks_in_place() -> void:
 
 	var res: Vector2i = _get_grid_resolutions()
 	var harvested_snap: Dictionary = _get_harvested_snapshot()
+	var exc_snap: Array = _get_excavations_snapshot()
 	for dz in range(-1, 2):
 		for dx in range(-1, 2):
 			var c := Vector2i(center_chunk.x + dx, center_chunk.y + dz)
-			var data: Dictionary = WorldChunk.compute_chunk_data(c, _generator, _spawn_xz, grass_tufts_per_chunk, harvested_snap, res.x, res.y)
+			var data: Dictionary = WorldChunk.compute_chunk_data(c, _generator, _spawn_xz, grass_tufts_per_chunk, harvested_snap, res.x, res.y, exc_snap)
 			_instantiate_chunk_data(data, harvested_snap)
 
 	_refresh_chunk_window(center_chunk)
@@ -269,6 +294,19 @@ func set_seed_and_rebuild(raw_seed: String, teleport_explorer: bool = true, cust
 
 	_player_colliders.clear()
 	_player_bridges.clear()
+	_excavations.clear()
+	if not is_menu_preview and GameState != null and not GameState.active_world.is_empty():
+		var saved_exc: Variant = GameState.active_world.get("excavations", [])
+		if saved_exc is Array:
+			for ex in saved_exc:
+				if ex is Dictionary:
+					_excavations.append({
+						"x": float(ex.get("x", 0.0)),
+						"z": float(ex.get("z", 0.0)),
+						"radius": float(ex.get("radius", 2.4)),
+						"depth": float(ex.get("depth", 1.0)),
+					})
+
 	loaded_chunk_count = 0
 	visible_chunk_count = 0
 	world_origin_offset = Vector3.ZERO
@@ -296,10 +334,11 @@ func set_seed_and_rebuild(raw_seed: String, teleport_explorer: bool = true, cust
 
 	var res: Vector2i = _get_grid_resolutions()
 	var harvested_snap: Dictionary = _get_harvested_snapshot()
+	var exc_snap: Array = _get_excavations_snapshot()
 	for dz in range(-1, 2):
 		for dx in range(-1, 2):
 			var c := Vector2i(center_chunk.x + dx, center_chunk.y + dz)
-			var data: Dictionary = WorldChunk.compute_chunk_data(c, _generator, _spawn_xz, grass_tufts_per_chunk, harvested_snap, res.x, res.y)
+			var data: Dictionary = WorldChunk.compute_chunk_data(c, _generator, _spawn_xz, grass_tufts_per_chunk, harvested_snap, res.x, res.y, exc_snap)
 			_instantiate_chunk_data(data, harvested_snap)
 
 	_refresh_chunk_window(center_chunk)
@@ -361,12 +400,13 @@ func _dispatch_chunk_task(coord: Vector2i) -> void:
 	var spawn_copy: Vector2 = _spawn_xz
 	var grass_max: int = grass_tufts_per_chunk
 	var harv_snap: Dictionary = _get_harvested_snapshot()
+	var exc_snap: Array = _get_excavations_snapshot()
 	var gen_id_copy: int = _generation_id
 	var res: Vector2i = _get_grid_resolutions()
 
 	_in_flight_coords[coord] = true
 	var tid: int = WorkerThreadPool.add_task(func() -> void:
-		var data: Dictionary = WorldChunk.compute_chunk_data(coord, gen_ref, spawn_copy, grass_max, harv_snap, res.x, res.y)
+		var data: Dictionary = WorldChunk.compute_chunk_data(coord, gen_ref, spawn_copy, grass_max, harv_snap, res.x, res.y, exc_snap)
 		data["_gen_id"] = gen_id_copy
 		_mutex.lock()
 		_completed_data.append(data)
@@ -500,6 +540,11 @@ func _update_culling_lod_and_anim(delta: float) -> void:
 
 
 func _update_physics_uniforms(delta: float) -> void:
+	_water_time += delta
+	if water_material != null:
+		water_material.set_shader_parameter("water_time", _water_time)
+		water_material.set_shader_parameter("wave_speed", _water_wave_speed)
+
 	if _physics_mode > 0:
 		_elapsed_time += delta
 		if _physics_rate_hz <= 0.0:
@@ -525,6 +570,33 @@ func _push_sim_time(t: float) -> void:
 		tree_material.set_shader_parameter("sim_time", t)
 	if flora_material != null:
 		flora_material.set_shader_parameter("sim_time", t)
+
+
+func set_player_water_state(local_pos: Vector3, water_factor: float) -> void:
+	if water_material != null:
+		water_material.set_shader_parameter("player_position", local_pos)
+		water_material.set_shader_parameter("player_water_factor", clampf(water_factor, 0.0, 1.0))
+
+
+func set_water_bobber_state(active: bool, local_pos: Vector3, biting: bool) -> void:
+	if water_material != null:
+		water_material.set_shader_parameter("bobber_active", 1.0 if active else 0.0)
+		water_material.set_shader_parameter("bobber_position", local_pos)
+		water_material.set_shader_parameter("bobber_bite", 1.0 if biting else 0.0)
+
+
+func get_water_wave_y(local_x: float, local_z: float) -> float:
+	var wx: float = local_x + world_origin_offset.x
+	var wz: float = local_z + world_origin_offset.z
+	var bed_y: float = get_height_at(local_x, local_z)
+	var depth_norm: float = clampf((WorldGenerator.WATER_LEVEL - bed_y) / 2.2, 0.0, 1.0)
+	var amp_mask: float = lerpf(0.28, 1.0, smoothstep(0.0, 0.35, depth_norm))
+	var t: float = _water_time * _water_wave_speed
+	var p1: float = wx * 0.42 + wz * 0.26 + t * 1.45
+	var p2: float = wx * -0.34 + wz * 0.52 + t * 1.85
+	var p3: float = wx * 0.75 + wz * -0.58 + t * 2.40
+	var p4: float = wx * -0.92 + wz * -0.68 + t * 2.95
+	return (sin(p1) * 0.070 + sin(p2) * 0.048 + sin(p3) * 0.026 + sin(p4) * 0.015) * amp_mask
 
 
 func _update_fog_and_camera() -> void:
@@ -561,6 +633,86 @@ func _get_harvested_snapshot() -> Dictionary:
 	return {}
 
 
+func _get_excavations_snapshot() -> Array:
+	var out: Array = []
+	for ex in _excavations:
+		out.append({
+			"x": float(ex["x"]),
+			"z": float(ex["z"]),
+			"radius": float(ex["radius"]),
+			"depth": float(ex["depth"]),
+		})
+	return out
+
+
+func add_excavation(local_pos: Vector3, radius: float = 2.4, depth_add: float = 0.85) -> Dictionary:
+	var wp: Vector3 = local_to_world(local_pos)
+	var merged: bool = false
+	var final_depth: float = depth_add
+	var final_radius: float = radius
+
+	for i in range(_excavations.size()):
+		var ex: Dictionary = _excavations[i]
+		var dx: float = wp.x - float(ex["x"])
+		var dz: float = wp.z - float(ex["z"])
+		if dx * dx + dz * dz <= 1.35 * 1.35:
+			final_depth = minf(float(ex["depth"]) + depth_add, 6.2)
+			final_radius = minf(maxf(float(ex["radius"]), radius) + 0.14, 3.8)
+			ex["depth"] = final_depth
+			ex["radius"] = final_radius
+			merged = true
+			break
+
+	if not merged:
+		_excavations.append({
+			"x": wp.x,
+			"z": wp.z,
+			"radius": clampf(radius, 1.5, 3.8),
+			"depth": clampf(depth_add, 0.35, 6.2),
+		})
+		if _excavations.size() > 180:
+			_excavations.pop_front()
+
+	if not is_menu_preview and GameState != null and not GameState.active_world.is_empty():
+		GameState.active_world["excavations"] = _get_excavations_snapshot()
+
+	_rebuild_chunks_in_radius(Vector2(wp.x, wp.z), final_radius + 3.2)
+
+	return {
+		"new_depth": final_depth,
+		"world_y": get_height_at(local_pos.x, local_pos.z),
+		"is_underground": is_dry_carve_at(local_pos.x, local_pos.z),
+	}
+
+
+func _rebuild_chunks_in_radius(world_xz: Vector2, rad: float) -> void:
+	var c0: Vector2i = _world_to_chunk(world_xz.x - rad, world_xz.y - rad)
+	var c1: Vector2i = _world_to_chunk(world_xz.x + rad, world_xz.y + rad)
+	var need_wait: bool = false
+	for cz in range(c0.y, c1.y + 1):
+		for cx in range(c0.x, c1.x + 1):
+			if _in_flight_coords.has(Vector2i(cx, cz)):
+				need_wait = true
+				break
+	if need_wait:
+		_wait_all_tasks()
+
+	var res: Vector2i = _get_grid_resolutions()
+	var harvested_snap: Dictionary = _get_harvested_snapshot()
+	var exc_snap: Array = _get_excavations_snapshot()
+	for cz in range(c0.y, c1.y + 1):
+		for cx in range(c0.x, c1.x + 1):
+			var coord := Vector2i(cx, cz)
+			if not _loaded_chunks.has(coord):
+				continue
+			var old_chunk: WorldChunk = _loaded_chunks[coord]
+			_loaded_chunks.erase(coord)
+			if is_instance_valid(old_chunk):
+				old_chunk.queue_free()
+			var data: Dictionary = WorldChunk.compute_chunk_data(coord, _generator, _spawn_xz, grass_tufts_per_chunk, harvested_snap, res.x, res.y, exc_snap)
+			_instantiate_chunk_data(data, harvested_snap)
+
+
 func get_nearby_tree_canopies(local_pos: Vector3, max_dist: float = 30.0) -> Array[Dictionary]:
 	var wp: Vector3 = local_to_world(local_pos)
 	var center: Vector2i = _world_to_chunk(wp.x, wp.z)
@@ -586,13 +738,13 @@ func get_nearby_tree_canopies(local_pos: Vector3, max_dist: float = 30.0) -> Arr
 func get_height_at(local_x: float, local_z: float) -> float:
 	if _generator == null:
 		return 0.0
-	return _generator.get_height(local_x + world_origin_offset.x, local_z + world_origin_offset.z)
+	return _generator.get_height(local_x + world_origin_offset.x, local_z + world_origin_offset.z, _excavations)
 
 
 func get_walkable_height_at(local_x: float, local_z: float) -> float:
 	var wx: float = local_x + world_origin_offset.x
 	var wz: float = local_z + world_origin_offset.z
-	var h: float = _generator.get_height(wx, wz) if _generator != null else 0.0
+	var h: float = _generator.get_height(wx, wz, _excavations) if _generator != null else 0.0
 
 	var center: Vector2i = _world_to_chunk(wx, wz)
 	for dz in range(-1, 2):
@@ -632,11 +784,37 @@ func _eval_bridge_box(wx: float, wz: float, bb: Dictionary) -> float:
 func get_normal_at(local_x: float, local_z: float) -> Vector3:
 	if _generator == null:
 		return Vector3.UP
-	return _generator.get_normal(local_x + world_origin_offset.x, local_z + world_origin_offset.z)
+	return _generator.get_normal(local_x + world_origin_offset.x, local_z + world_origin_offset.z, _excavations)
 
 
 func get_water_level() -> float:
 	return WorldGenerator.WATER_LEVEL
+
+
+func is_dry_carve_at(local_x: float, local_z: float) -> bool:
+	if _generator == null:
+		return false
+	var wx: float = local_x + world_origin_offset.x
+	var wz: float = local_z + world_origin_offset.z
+	var caves: Array[Dictionary] = _generator.get_caves_near_box(wx, wx, wz, wz)
+	return _generator.is_water_suppressed(wx, wz, caves, _excavations)
+
+
+func has_water_at(local_x: float, local_z: float) -> bool:
+	if _generator == null:
+		return false
+	if is_dry_carve_at(local_x, local_z):
+		return false
+	return get_height_at(local_x, local_z) < WorldGenerator.WATER_LEVEL - 0.12
+
+
+func get_cave_ceiling_at(local_x: float, local_z: float) -> float:
+	if _generator == null:
+		return 9999.0
+	var wx: float = local_x + world_origin_offset.x
+	var wz: float = local_z + world_origin_offset.z
+	var caves: Array[Dictionary] = _generator.get_caves_near_box(wx, wx, wz, wz)
+	return _generator.get_cave_ceiling_at(wx, wz, caves)
 
 
 func get_biome_at(local_x: float, local_z: float) -> int:
@@ -652,18 +830,19 @@ func get_biome_name_at(local_x: float, local_z: float) -> String:
 func get_surface_at(local_x: float, local_z: float, player_local_y: float) -> String:
 	var wx: float = local_x + world_origin_offset.x
 	var wz: float = local_z + world_origin_offset.z
-	var gh: float = _generator.get_height(wx, wz) if _generator != null else 0.0
+	var gh: float = _generator.get_height(wx, wz, _excavations) if _generator != null else 0.0
 	var wh: float = get_walkable_height_at(local_x, local_z)
 	if wh > gh + 0.15 and absf(player_local_y - wh) < 0.45:
 		return "stone"
-	var ny: float = _generator.get_normal(wx, wz).y if _generator != null else 1.0
-	return _generator.get_surface_type(wx, wz, gh, ny) if _generator != null else "grass"
+	var dry_carve: bool = is_dry_carve_at(local_x, local_z)
+	var ny: float = _generator.get_normal(wx, wz, _excavations).y if _generator != null else 1.0
+	return _generator.get_surface_type(wx, wz, gh, ny, dry_carve) if _generator != null else "grass"
 
 
 func get_spawn_local() -> Vector3:
 	if _generator == null:
 		return Vector3.ZERO
-	var h: float = _generator.get_height(_spawn_xz.x, _spawn_xz.y)
+	var h: float = _generator.get_height(_spawn_xz.x, _spawn_xz.y, _excavations)
 	return world_to_local(Vector3(_spawn_xz.x, h, _spawn_xz.y))
 
 
@@ -671,6 +850,40 @@ func find_nearest_poi_world(world_x: float, world_z: float, max_cells: int = 3, 
 	if _generator == null:
 		return {}
 	return _generator.find_nearest_poi(world_x, world_z, max_cells, exclude_id)
+
+
+func find_nearest_cave_world(world_x: float, world_z: float, max_cells: int = 3) -> Dictionary:
+	if _generator == null:
+		return {}
+	return _generator.find_nearest_cave(world_x, world_z, max_cells)
+
+
+func find_nearest_world_station(local_pos: Vector3, max_dist: float = 3.5) -> Dictionary:
+	var wp: Vector3 = local_to_world(local_pos)
+	var center: Vector2i = _world_to_chunk(wp.x, wp.z)
+	var best: Dictionary = {}
+	var best_d_sq: float = max_dist * max_dist
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var c := Vector2i(center.x + dx, center.y + dz)
+			if not _loaded_chunks.has(c):
+				continue
+			var chunk: WorldChunk = _loaded_chunks[c]
+			if not is_instance_valid(chunk):
+				continue
+			for st in chunk.station_anchors:
+				var sp: Vector3 = st["world_pos"]
+				var ddx: float = sp.x - wp.x
+				var ddz: float = sp.z - wp.z
+				var d_sq: float = ddx * ddx + ddz * ddz
+				if d_sq < best_d_sq:
+					best_d_sq = d_sq
+					best = {
+						"kind": str(st["kind"]),
+						"world_pos": sp,
+						"dist": sqrt(d_sq),
+					}
+	return best
 
 
 func resolve_world_collisions(local_xz: Vector2, player_radius: float) -> Vector2:

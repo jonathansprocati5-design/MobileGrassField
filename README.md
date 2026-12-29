@@ -1,35 +1,33 @@
-# MobileGrassField (v1.1.0)
+# MobileGrassField (v1.2.0)
 
-Jogo de exploração infinita estilizado em **Godot 4.4.1 (Mobile Renderer)**, otimizado para celulares Android (`arm64-v8a`), com texturas procedurais sem emenda, árvores com folhas reais, folhas caindo, animações fluidas, geração por seed, 8 biomas, estruturas, ciclo dia/noite natural e construção modular — compilado automaticamente pelo **GitHub Actions**.
+Jogo de exploração infinita estilizado em **Godot 4.4.1 (Mobile Renderer)**, otimizado para celulares Android (`arm64-v8a`), com água dinâmica de ondas Gerstner e pesca 3D, cavernas e ravinas com mineração e escavação persistente, bancada de trabalho, fornalha de refinamento, texturas sem emenda, árvores com folhas reais, 8 biomas e geração por seed — compilado automaticamente pelo **GitHub Actions**.
 
-## Novidades da v1.1.0
+## Novidades da v1.2.0
 
-1. **15 Texturas Sem Emenda (`assets/textures/` + `TextureLibrary`)**
-   - **Terreno:** grama, areia, rocha e neve misturados por bioma/altura/inclinação no [stylized_plain.gdshader](shaders/stylized_plain.gdshader).
-   - **Árvores e folhagem:** casca, cachos de folhas largas, ramos de pinheiro, folhas de palmeira, folha caindo e lâmina de grama.
-   - **Estruturas, avatar e água:** tábuas de madeira, blocos de pedra, telhas escamadas, tecido/pelagem e *normal map* animado para água.
-   - Resolução ajustável em tempo real nas opções gráficas (**Baixa 64px / Média 128px / Alta 256px**).
+1. **Água Aprimorada com Ondas Gerstner e Anéis Interativos**
+   - 4 ondas direcionais sincronizadas entre o shader (`stylized_water.gdshader`) e a física (`WorldManager.get_water_wave_y`), gerando flutuabilidade real para o jogador nadando e para a boia de pesca.
+   - Cáusticas animadas em águas rasas, espuma pulsante nas margens/cristas e anéis circulares interativos ao entrar na água ou fisgar peixes.
 
-2. **Árvores 3D com Folhas Reais (Zero Esferas / Zero Cones!)**
-   - Carvalho, pinheiro, acácia, bétula/cerejeira e palmeira reconstruídos com troncos/galhos orgânicos e cartões de folhas recortadas por *alpha scissor* (`ALPHA_SCISSOR_THRESHOLD`), incluindo movimento de tremor fino das folhas ao vento.
-   - Arbustos também refeitos com cartões de folhas reais em shader dedicado (`stylized_flora.gdshader`).
+2. **Sistema Completo de Pesca 3D (`FishingSystem`)**
+   - Equipe o slot `🎣 Pescar` na barra inferior para empunhar a vara de pesca no avatar, arremessar a boia com trajetória parabólica e linha 3D catenária na água.
+   - Mini-game mobile de puxar na zona verde ao ouvir/ver a mordida, com peixes específicos de cada bioma, bônus de iscas, vara reforçada e chance de tesouros submersos (ferro, ouro, cristais e relíquias).
 
-3. **Folhas Caindo das Árvores**
-   - `FallingLeavesController` em 1 único `MultiMesh` draw call: folhas nascem nas copas reais das árvores próximas, herdam a cor da folhagem (rosa na Cerejeira, verde no Carvalho, oliva na Savana, agulhas na Taiga), giram e balançam com o vento e pousam brevemente no solo.
+3. **Cavernas, Ravinas, Mineração e Escavação Persistente**
+   - **Cavernas procedurais** marcadas em ciano no minimapa e na bússola (`CAV`), com rampa de entrada caminhável, pórtico de madeira, tochas acesas, teto rochoso abobadado com estalactites, luz de cristais e veios ricos de **Carvão**, **Ferro**, **Ouro** e **Cristais**.
+   - **Ravinas rochosas secas** cortando o terreno com minérios expostos nas paredes e no fundo.
+   - **Escavação em tempo real (`⛏ Escavar`):** escave crateras persistentes no solo com reconstrução instantânea dos chunks afetados, descobrindo pedra e veios subterrâneos conforme a profundidade.
 
-4. **Animações e Modelos Aprimorados**
-   - **Explorador 3D:** geometria arredondada (cápsulas/cilindros nos tiers Média/Alta), textura de tecido/couro/metal, cachecol articulado esvoaçante, respiração no `idle`, *squash-and-stretch* ao pular/pousar e golpe em 2 tempos.
-   - **Fauna & NPCs:** pelagem/roupas texturizadas, giros suaves com `lerp_angle`, cabeça pastando/olhando, cauda abanando, arco de salto do coelho, cauda ondulante nos peixes, inclinação das asas nos pássaros e aceno dos aldeões.
+4. **Bancada de Trabalho (`CraftingModal`) e Fornalha (`FurnaceModal`)**
+   - Presentes prontas para uso em **Vilas** e **Acampamentos da Floresta**, e também construíveis pelo jogador em qualquer lugar (incluindo dentro de cavernas!) pelo sub-menu de `🔨 Construir` junto com **Tochas**, Fogueira, Barraca e Ponte.
+   - **Bancada de Trabalho:** fabrique tábuas, tochas de caverna, iscas especiais, provisões e evolua ferramentas (**Picareta de Pedra / Ferro / Ouro & Cristal**, **Pá de Ferro** e **Vara de Pesca Reforçada**).
+   - **Fornalha:** produza carvão vegetal, asse peixes (restaura 100% da energia), refine tijolos de pedra, funda barras de ferro e ouro e lapide cristais de caverna com barra de fundição animada.
 
-5. **Alcance Máximo de Chunks Aumentado + Configurações Refinadas**
-   - Alcance máximo aumentado de **5 para 8 chunks** (`WorkerThreadPool` com 3 tasks paralelas e até 2 chunks aplicados/frame quando há fila).
-   - **Iluminação do sol, sombras, raios solares e ciclo dia/noite travados no padrão calibrado** (removidos das configurações).
-   - Adicionados na aba **Gráficos**: **Qualidade de Texturas** (`Baixa / Média / Alta`) e **Quantidade de Polígonos** (`Baixa / Média / Alta`), alterando terreno, água, árvores, grama, pedras, flora, folhas caindo e avatar em tempo real.
+5. **Mochila Completa e HUD Aprimorado**
+   - Barra inferior com 6 slots (`✋ Ação`, `⛏ Escavar`, `🎣 Pescar`, `🔨 Construir`, `🍖 Comer`, `🎒 Bolsa`) + sub-barra retrátil de construção + modal completo de Mochila exibindo todos os 18 recursos e níveis das ferramentas.
 
-## Recursos da Base v1.0.0 Mantidos
-- Menu principal 3D vivo, mundos salvos e persistência (`user://settings.cfg` e `user://worlds/`).
-- HUD mobile com bússola, minimapa, diário de exploração, hotbar, modo foto, *safe-area* e modo canhoto.
-- 8 biomas (Planície, Floresta, Savana, Deserto, Taiga, Montanhas Nevadas, Bosque de Cerejeiras, Pântano), vilas com moinho, acampamentos, ruínas, santuários, relíquias, pontes sobre rios e áudio 100% procedural.
+## Recursos das Versões Anteriores Mantidos
+- 17 texturas procedurais sem emenda com seletor de **Qualidade de Texturas** e **Quantidade de Polígonos** (`Baixa / Média / Alta`) e alcance de até **8 chunks** (`WorkerThreadPool`).
+- Árvores 3D com folhas reais recortadas por *alpha scissor*, folhas caindo das copas (`FallingLeavesController`), iluminação do sol padrão travada, menu 3D vivo, mundos salvos, 8 biomas, fauna, NPCs e áudio 100% procedural.
 
 ## Download no Celular
-Cada push na `main` publica automaticamente o APK release (`arm64-v8a`) na aba **Releases** (`MobileGrassField-v1.1.0.apk`) e como artifact do **GitHub Actions**.
+Cada push na `main` publica automaticamente o APK release (`arm64-v8a`) na aba **Releases** (`MobileGrassField-v1.2.0.apk`) e como artifact do **GitHub Actions**.

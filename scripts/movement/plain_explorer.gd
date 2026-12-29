@@ -63,10 +63,9 @@ func _ready() -> void:
 
 	if world_manager != null:
 		world_manager.origin_shifted.connect(_on_origin_shifted)
-		var start_h: float = maxf(
-			world_manager.get_walkable_height_at(position.x, position.z),
-			world_manager.get_water_level() - 0.45
-		)
+		var start_h: float = world_manager.get_walkable_height_at(position.x, position.z)
+		if world_manager.has_water_at(position.x, position.z):
+			start_h = maxf(start_h, world_manager.get_water_level() - 0.45)
 		position.y = start_h
 
 	set_third_person(is_third_person)
@@ -118,6 +117,24 @@ func set_third_person(enabled: bool) -> void:
 func set_polygon_quality(tier: int) -> void:
 	if _avatar != null:
 		_avatar.set_polygon_quality(tier)
+
+
+func set_tool_mode(mode: String) -> void:
+	if _avatar != null:
+		_avatar.set_tool_mode(mode)
+
+
+func set_fishing_pose(active: bool) -> void:
+	if _avatar != null:
+		_avatar.set_fishing_pose(active)
+
+
+func get_rod_tip_global_position() -> Vector3:
+	if is_third_person and _avatar != null:
+		return _avatar.get_rod_tip_global_position()
+	if camera_pivot != null:
+		return camera_pivot.global_position + global_transform.basis.x * 0.42 - global_transform.basis.z * 1.10 - Vector3(0.0, 0.14, 0.0)
+	return global_position + Vector3(0.0, 1.5, 0.0)
 
 
 func toggle_camera_mode() -> void:
@@ -185,10 +202,19 @@ func _apply_camera_orientation(delta: float) -> void:
 				if target_world.y < min_cam_y:
 					var raise_frac: float = clampf((min_cam_y - target_world.y) / maxf(desired_dist, 0.1), 0.0, 0.65)
 					desired_dist *= (1.0 - raise_frac * 0.85)
+				var player_ceil: float = world_manager.get_cave_ceiling_at(position.x, position.z)
+				var cam_ceil: float = world_manager.get_cave_ceiling_at(target_world.x, target_world.z)
+				if player_ceil < 900.0 or cam_ceil < 900.0:
+					desired_dist = minf(desired_dist, 3.25)
 			_current_cam_dist = lerpf(_current_cam_dist, desired_dist, 1.0 - exp(-12.0 * maxf(delta, 0.016)))
 			main_camera.position = Vector3(0.0, 0.42, _current_cam_dist)
-			if world_manager != null and main_camera.global_position.y < world_manager.get_height_at(main_camera.global_position.x, main_camera.global_position.z) + 0.55:
-				main_camera.global_position.y = world_manager.get_height_at(main_camera.global_position.x, main_camera.global_position.z) + 0.55
+			if world_manager != null:
+				var ground_cam: float = world_manager.get_height_at(main_camera.global_position.x, main_camera.global_position.z) + 0.55
+				if main_camera.global_position.y < ground_cam:
+					main_camera.global_position.y = ground_cam
+				var ceil_lim: float = world_manager.get_cave_ceiling_at(main_camera.global_position.x, main_camera.global_position.z)
+				if ceil_lim < 900.0 and main_camera.global_position.y > ceil_lim - 0.45:
+					main_camera.global_position.y = maxf(ground_cam, ceil_lim - 0.45)
 		else:
 			main_camera.position = Vector3.ZERO
 
@@ -212,7 +238,9 @@ func _update_movement(delta: float, want_sprint: bool) -> void:
 
 	var water_level: float = world_manager.get_water_level() if world_manager != null else 0.0
 	var ground_y: float = world_manager.get_walkable_height_at(position.x, position.z) if world_manager != null else 0.0
-	is_swimming = (ground_y < water_level - 0.55) and (position.y <= water_level - 0.30)
+	var cur_has_water: bool = world_manager.has_water_at(position.x, position.z) if world_manager != null else false
+	var cur_wave_y: float = world_manager.get_water_wave_y(position.x, position.z) if (world_manager != null and cur_has_water) else 0.0
+	is_swimming = cur_has_water and (ground_y < water_level - 0.55) and (position.y <= water_level + cur_wave_y - 0.25)
 
 	var cur_speed: float = sprint_speed if is_sprinting else move_speed
 	if is_swimming:
@@ -240,8 +268,10 @@ func _update_movement(delta: float, want_sprint: bool) -> void:
 	distance_walked_delta += step_dist
 
 	var floor_y: float = world_manager.get_walkable_height_at(next_xz.x, next_xz.y) if world_manager != null else 0.0
-	var swim_floor: float = water_level - 0.65
-	var support_y: float = maxf(floor_y, swim_floor)
+	var next_has_water: bool = world_manager.has_water_at(next_xz.x, next_xz.y) if world_manager != null else false
+	var next_wave_y: float = world_manager.get_water_wave_y(next_xz.x, next_xz.y) if (world_manager != null and next_has_water) else 0.0
+	var swim_floor: float = water_level + next_wave_y - 0.65
+	var support_y: float = maxf(floor_y, swim_floor) if next_has_water else floor_y
 
 	var was_grounded: bool = is_grounded
 	if is_grounded:
@@ -263,12 +293,13 @@ func _update_movement(delta: float, want_sprint: bool) -> void:
 			if AudioManager != null:
 				AudioManager.play_sfx("jump")
 
-	if is_swimming:
-		_vertical_vel = lerpf(_vertical_vel, (swim_floor - position.y) * 5.0, 1.0 - exp(-6.0 * delta))
-		var next_y: float = clampf(position.y + _vertical_vel * delta, swim_floor, water_level + 2.5)
+	if is_swimming and next_has_water:
+		_vertical_vel = lerpf(_vertical_vel, (swim_floor - position.y) * 5.2, 1.0 - exp(-6.5 * delta))
+		var next_y: float = clampf(position.y + _vertical_vel * delta, swim_floor - 0.15, water_level + next_wave_y + 2.5)
 		position = Vector3(next_xz.x, next_y, next_xz.y)
 		is_grounded = false
 	else:
+		is_swimming = false
 		_vertical_vel -= 22.0 * delta
 		var next_y: float = position.y + _vertical_vel * delta
 		if next_y <= support_y + 0.04:
@@ -280,6 +311,15 @@ func _update_movement(delta: float, want_sprint: bool) -> void:
 		else:
 			is_grounded = false
 		position = Vector3(next_xz.x, next_y, next_xz.y)
+
+	# Atualiza anéis interativos na água ao caminhar na margem ou nadar
+	if world_manager != null:
+		var water_factor: float = 0.0
+		if is_swimming:
+			water_factor = 1.0
+		elif next_has_water and position.y < water_level + 0.28:
+			water_factor = clampf((water_level + 0.28 - position.y) / 0.65, 0.25, 0.95)
+		world_manager.set_player_water_state(position, water_factor)
 
 	# Passos
 	var horiz_speed: float = Vector2(_velocity.x, _velocity.z).length()

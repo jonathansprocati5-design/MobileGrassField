@@ -191,14 +191,37 @@ func _sanitize_world_dict(raw: Dictionary) -> Dictionary:
 	var inv_raw: Variant = raw.get("inventory", {})
 	var inv := {
 		"wood": 0,
+		"plank": 0,
 		"stone": 0,
+		"stone_brick": 0,
+		"coal": 0,
+		"iron_ore": 0,
+		"iron_ingot": 0,
+		"gold_ore": 0,
+		"gold_ingot": 0,
+		"crystal": 0,
+		"refined_crystal": 0,
 		"berry": 0,
 		"flower": 0,
+		"fish_raw": 0,
+		"fish_cooked": 0,
+		"bait": 0,
+		"torch": 0,
 		"relic": 0,
 	}
 	if inv_raw is Dictionary:
 		for k in inv.keys():
 			inv[k] = int(inv_raw.get(k, 0))
+
+	var tools_raw: Variant = raw.get("tools", {})
+	var tools := {
+		"pickaxe_tier": 1, # 1=Madeira/Básica, 2=Pedra, 3=Ferro, 4=Ouro/Cristal
+		"shovel_tier": 1,  # 1=Básica, 2=Ferro
+		"rod_tier": 1,     # 1=Vara Simples, 2=Vara Reforçada
+	}
+	if tools_raw is Dictionary:
+		for tk in tools.keys():
+			tools[tk] = clampi(int(tools_raw.get(tk, tools[tk])), 1, 4)
 
 	var biomes: Array[int] = []
 	var biomes_raw: Variant = raw.get("discovered_biomes", [])
@@ -228,6 +251,18 @@ func _sanitize_world_dict(raw: Dictionary) -> Dictionary:
 						"pos": [float(p_arr[0]), float(p_arr[1]), float(p_arr[2])],
 						"rot_y": float(b_entry.get("rot_y", 0.0)),
 					})
+
+	var excavations: Array[Dictionary] = []
+	var exc_raw: Variant = raw.get("excavations", [])
+	if exc_raw is Array:
+		for e_entry in exc_raw:
+			if e_entry is Dictionary:
+				excavations.append({
+					"x": float(e_entry.get("x", 0.0)),
+					"z": float(e_entry.get("z", 0.0)),
+					"radius": clampf(float(e_entry.get("radius", 2.2)), 1.0, 6.0),
+					"depth": clampf(float(e_entry.get("depth", 1.0)), 0.2, 6.5),
+				})
 
 	var harvested := {}
 	var harv_raw: Variant = raw.get("harvested_keys", {})
@@ -263,8 +298,12 @@ func _sanitize_world_dict(raw: Dictionary) -> Dictionary:
 		"discovered_biomes": biomes,
 		"discovered_pois": pois,
 		"inventory": inv,
+		"tools": tools,
 		"placed_builds": builds,
+		"excavations": excavations,
 		"harvested_keys": harvested,
+		"fish_caught": maxi(0, int(raw.get("fish_caught", 0))),
+		"ores_mined": maxi(0, int(raw.get("ores_mined", 0))),
 		"distance_walked": maxf(float(raw.get("distance_walked", 0.0)), 0.0),
 	}
 
@@ -404,6 +443,7 @@ func reset_active_world_seed(new_seed: String) -> void:
 	active_world["has_saved_pos"] = false
 	active_world["respawn_pos"] = []
 	active_world["placed_builds"] = []
+	active_world["excavations"] = []
 	active_world["harvested_keys"] = {}
 	active_world["discovered_pois"] = []
 	save_active_world()

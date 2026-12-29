@@ -26,7 +26,9 @@ func _ready() -> void:
 			if p_arr.size() >= 3 and world_manager != null:
 				var wp := Vector3(float(p_arr[0]), float(p_arr[1]), float(p_arr[2]))
 				var lp: Vector3 = world_manager.world_to_local(wp)
-				var safe_y: float = maxf(world_manager.get_walkable_height_at(lp.x, lp.z), world_manager.get_water_level() - 0.35)
+				var safe_y: float = world_manager.get_walkable_height_at(lp.x, lp.z)
+				if world_manager.has_water_at(lp.x, lp.z):
+					safe_y = maxf(safe_y, world_manager.get_water_level() - 0.35)
 				explorer.teleport_to(Vector3(lp.x, maxf(lp.y, safe_y), lp.z), float(w.get("player_yaw", 0.0)))
 
 	if game_hud != null and settings_menu != null:

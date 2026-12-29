@@ -26,6 +26,13 @@ var _leg_r: Node3D
 var _scarf_1: Node3D
 var _scarf_2: Node3D
 var _tool_node: Node3D
+var _tool_axe: Node3D
+var _tool_pickaxe: Node3D
+var _tool_shovel: Node3D
+var _tool_rod: Node3D
+var _rod_tip: Node3D
+var _tool_mode: String = "none"
+var _is_fishing_pose: bool = false
 
 var _shirt_mat: StandardMaterial3D
 var _pants_mat: StandardMaterial3D
@@ -251,9 +258,39 @@ func _build_body() -> void:
 	_tool_node = Node3D.new()
 	_tool_node.position = Vector3(0.0, -0.44, -0.10)
 	_arm_r.add_child(_tool_node)
-	_box_part(_tool_node, Vector3(0.06, 0.50, 0.06), Vector3(0.0, 0.06, -0.18), _wood_mat, "Handle")
-	_box_part(_tool_node, Vector3(0.10, 0.18, 0.24), Vector3(0.0, 0.26, -0.28), _metal_mat, "Blade")
-	_tool_node.visible = false
+
+	# Machado (coleta de árvores / ação)
+	_tool_axe = Node3D.new()
+	_tool_node.add_child(_tool_axe)
+	_box_part(_tool_axe, Vector3(0.06, 0.52, 0.06), Vector3(0.0, 0.06, -0.18), _wood_mat, "AxeHandle")
+	_box_part(_tool_axe, Vector3(0.10, 0.18, 0.24), Vector3(0.0, 0.26, -0.28), _metal_mat, "AxeBlade")
+
+	# Picareta (mineração e escavação de rocha)
+	_tool_pickaxe = Node3D.new()
+	_tool_node.add_child(_tool_pickaxe)
+	_box_part(_tool_pickaxe, Vector3(0.06, 0.62, 0.06), Vector3(0.0, 0.06, -0.20), _wood_mat, "PickHandle")
+	_box_part(_tool_pickaxe, Vector3(0.46, 0.09, 0.10), Vector3(0.0, 0.34, -0.24), _metal_mat, "PickHead")
+	_box_part(_tool_pickaxe, Vector3(0.12, 0.10, 0.08), Vector3(-0.24, 0.29, -0.24), _metal_mat, "PickTipL")
+	_box_part(_tool_pickaxe, Vector3(0.12, 0.10, 0.08), Vector3(0.24, 0.29, -0.24), _metal_mat, "PickTipR")
+
+	# Pá (escavação de solo)
+	_tool_shovel = Node3D.new()
+	_tool_node.add_child(_tool_shovel)
+	_box_part(_tool_shovel, Vector3(0.06, 0.62, 0.06), Vector3(0.0, 0.06, -0.20), _wood_mat, "ShovelHandle")
+	_box_part(_tool_shovel, Vector3(0.20, 0.24, 0.05), Vector3(0.0, 0.38, -0.24), _metal_mat, "ShovelBlade")
+
+	# Vara de Pesca (com molinete e ponta para linha 3D)
+	_tool_rod = Node3D.new()
+	_tool_node.add_child(_tool_rod)
+	var rod_shaft := _box_part(_tool_rod, Vector3(0.045, 0.045, 1.65), Vector3(0.0, 0.32, -0.82), _wood_mat, "RodShaft")
+	rod_shaft.rotation.x = 0.34
+	_box_part(_tool_rod, Vector3(0.11, 0.11, 0.14), Vector3(0.0, 0.04, -0.22), _metal_mat, "RodReel")
+	_rod_tip = Node3D.new()
+	_rod_tip.name = "RodTip"
+	_rod_tip.position = Vector3(0.0, 0.60, -1.58)
+	_tool_rod.add_child(_rod_tip)
+
+	_apply_tool_visibility()
 
 	# Pernas e botas
 	_leg_l = Node3D.new()
@@ -371,11 +408,21 @@ func update_animation(
 		_scarf_1.rotation.x = lerpf(_scarf_1.rotation.x, lift + flutter, blend)
 		_scarf_2.rotation.x = lerpf(_scarf_2.rotation.x, lift * 0.55 - flutter * 1.4, blend)
 
+	var show_persistent_tool: bool = (_tool_mode == "fishing_rod" or _tool_mode == "pickaxe" or _tool_mode == "shovel")
 	if swing_t > 0.0:
 		_tool_node.visible = true
+		if _tool_mode == "none":
+			_set_active_subtool("axe")
 		# Golpe em 2 tempos: prepara para trás e desce rápido
 		var arc: float = -1.65 + sin(swing_t * PI) * 2.15 if swing_t > 0.22 else -0.4 - swing_t * 5.0
 		_arm_r.rotation.x = arc
+	elif _is_fishing_pose and _tool_mode == "fishing_rod":
+		_tool_node.visible = true
+		_set_active_subtool("fishing_rod")
+		_arm_r.rotation.x = lerpf(_arm_r.rotation.x, 0.42 + sin(_idle_time * 2.2) * 0.04, blend)
+	elif show_persistent_tool:
+		_tool_node.visible = true
+		_set_active_subtool(_tool_mode)
 	else:
 		_tool_node.visible = false
 
@@ -391,3 +438,37 @@ func update_animation(
 				_part_mat.albedo_color = Color(0.88, 0.78, 0.56)
 			"snow":
 				_part_mat.albedo_color = Color(0.95, 0.98, 1.0)
+
+
+func set_tool_mode(mode: String) -> void:
+	_tool_mode = mode
+	_apply_tool_visibility()
+
+
+func set_fishing_pose(active: bool) -> void:
+	_is_fishing_pose = active
+
+
+func get_rod_tip_global_position() -> Vector3:
+	if _rod_tip != null and is_instance_valid(_rod_tip):
+		return _rod_tip.global_position
+	return global_position + Vector3(0.32, 1.65, -0.8)
+
+
+func _set_active_subtool(mode: String) -> void:
+	if _tool_axe != null:
+		_tool_axe.visible = (mode == "axe")
+	if _tool_pickaxe != null:
+		_tool_pickaxe.visible = (mode == "pickaxe")
+	if _tool_shovel != null:
+		_tool_shovel.visible = (mode == "shovel")
+	if _tool_rod != null:
+		_tool_rod.visible = (mode == "fishing_rod")
+
+
+func _apply_tool_visibility() -> void:
+	if _tool_node == null:
+		return
+	var show_now: bool = (_tool_mode == "fishing_rod" or _tool_mode == "pickaxe" or _tool_mode == "shovel")
+	_tool_node.visible = show_now
+	_set_active_subtool(_tool_mode if show_now else "axe")

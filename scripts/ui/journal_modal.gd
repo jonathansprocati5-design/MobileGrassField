@@ -78,21 +78,35 @@ func open_journal() -> void:
 	var d_biomes: Array = w.get("discovered_biomes", [])
 	var d_pois: Array = w.get("discovered_pois", [])
 	var inv: Dictionary = w.get("inventory", {})
+	var tools: Dictionary = w.get("tools", {})
 	var dist_m: int = int(round(float(w.get("distance_walked", 0.0))))
 
 	var lines: PackedStringArray = PackedStringArray()
 	lines.append("[b]Mundo:[/b] %s  (Seed: %s)" % [str(w.get("name", "—")), str(w.get("seed_text", "—"))])
 	lines.append("[b]Distância percorrida:[/b] %d m" % dist_m)
-	lines.append("[b]Estruturas descobertas:[/b] %d" % d_pois.size())
+	lines.append("[b]Estruturas e cavernas descobertas:[/b] %d" % d_pois.size())
+	lines.append("[b]Peixes pescados:[/b] %d   •   [b]Minérios extraídos:[/b] %d" % [int(w.get("fish_caught", 0)), int(w.get("ores_mined", 0))])
 	lines.append("[b]Relíquias encontradas:[/b] %d" % int(inv.get("relic", 0)))
+	lines.append("[b]Ferramentas:[/b] Picareta Nv.%d  •  Pá Nv.%d  •  Vara Nv.%d" % [
+		int(tools.get("pickaxe_tier", 1)),
+		int(tools.get("shovel_tier", 1)),
+		int(tools.get("rod_tier", 1)),
+	])
 	lines.append("\n[b]Biomas (%d/%d):[/b]" % [d_biomes.size(), WorldGenerator.BIOME_COUNT])
 	for i in range(WorldGenerator.BIOME_COUNT):
 		var mark: String = "✅" if d_biomes.has(i) else "⬜"
 		lines.append("%s  %s" % [mark, WorldGenerator.get_biome_name(i)])
-	lines.append("\n[b]Receitas de Construção:[/b]")
+	lines.append("\n[b]Construções (slot 🔨 Construir):[/b]")
+	lines.append("🛠 Bancada de Trabalho: 3 Madeira + 1 Pedra")
+	lines.append("🔥 Fornalha: 4 Pedra + 1 Madeira")
+	lines.append("🏮 Tocha: 1 Tocha (ou 1 Madeira + 1 Carvão)")
 	lines.append("🔥 Fogueira: 2 Madeira + 1 Pedra")
 	lines.append("⛺ Barraca (Respawn): 3 Madeira + 1 Flor")
 	lines.append("🌉 Ponte: 3 Madeira + 1 Pedra")
+	lines.append("\n[b]Dicas de Aventura:[/b]")
+	lines.append("• [b]Pesca (🎣):[/b] olhe para um rio/lago, lance a boia e toque em PUXAR quando o indicador estiver na zona verde!")
+	lines.append("• [b]Cavernas e Ravinas (⛏):[/b] siga os pontos ciano no minimapa/bússola para achar cavernas com ferro, ouro e cristais, ou use Escavar para cavar crateras no solo.")
+	lines.append("• [b]Bancada & Fornalha:[/b] também existem prontas nas Vilas e Acampamentos da Floresta!")
 
 	_body_label.text = "\n".join(lines)
 	visible = true

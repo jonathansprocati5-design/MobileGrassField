@@ -13,6 +13,7 @@ var _last_sample_xz := Vector2(999999.0, 999999.0)
 var _last_seed: String = ""
 var _player_yaw_deg: float = 0.0
 var _poi_dots: Array[Vector2] = []
+var _cave_dots: Array[Vector2] = []
 
 
 func _ready() -> void:
@@ -42,9 +43,12 @@ func refresh_map(world_manager: WorldManager, player_world_pos: Vector3, yaw_deg
 		var wz: float = p_xz.y - half + (float(py) + 0.5) * step
 		for px in range(MAP_RES):
 			var wx: float = p_xz.x - half + (float(px) + 0.5) * step
+			var rav_f: float = gen.get_ravine_factor(wx, wz)
 			var h: float = gen.get_raw_height(wx, wz)
 			var col: Color
-			if h < WorldGenerator.WATER_LEVEL:
+			if rav_f > 0.14:
+				col = Color(0.24, 0.25, 0.29, 0.94)
+			elif h < WorldGenerator.WATER_LEVEL:
 				col = Color(0.14, 0.48, 0.72, 0.92)
 			else:
 				var b: int = int(gen.sample_climate(wx, wz)["dominant"])
@@ -65,6 +69,15 @@ func refresh_map(world_manager: WorldManager, player_world_pos: Vector3, yaw_deg
 		if u >= 0.05 and u <= 0.95 and v >= 0.05 and v <= 0.95:
 			_poi_dots.append(Vector2(u, v))
 
+	_cave_dots.clear()
+	var caves: Array[Dictionary] = gen.get_caves_near_box(p_xz.x - half, p_xz.x + half, p_xz.y - half, p_xz.y + half)
+	for cv in caves:
+		var cp: Vector3 = cv["pos"]
+		var u: float = (cp.x - (p_xz.x - half)) / WORLD_SPAN
+		var v: float = (cp.z - (p_xz.y - half)) / WORLD_SPAN
+		if u >= 0.05 and u <= 0.95 and v >= 0.05 and v <= 0.95:
+			_cave_dots.append(Vector2(u, v))
+
 	queue_redraw()
 
 
@@ -83,6 +96,10 @@ func _draw() -> void:
 	for dot in _poi_dots:
 		var dp := Vector2(4.0 + dot.x * (size.x - 8.0), 4.0 + dot.y * (size.y - 8.0))
 		draw_circle(dp, 3.6, Color(1.0, 0.84, 0.22))
+
+	for cdot in _cave_dots:
+		var cp := Vector2(4.0 + cdot.x * (size.x - 8.0), 4.0 + cdot.y * (size.y - 8.0))
+		draw_circle(cp, 3.6, Color(0.32, 0.92, 1.0))
 
 	# Seta do jogador no centro
 	var c: Vector2 = size * 0.5
